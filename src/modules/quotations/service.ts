@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, like, sql } from 'drizzle-orm';
+import Decimal from 'decimal.js';
 import { db, withUserContext } from '@/lib/db';
 import {
   chargeCatalog,
@@ -170,12 +171,19 @@ export async function getOrInitQuotationWorkspace(user: AuthUser, shipmentId: st
     const containerSummary =
       containers.map((c) => `${c.quantity}×${c.containerType}`).join(' + ') || '1×40DV';
 
+    // sellingAmountThb คือยอดรวมของรายการ (ไม่ได้คูณตามปริมาตรอีก) จึงต้องแปลงเป็นราคาต่อหน่วย
+    // = ยอดรวม / จำนวน เพื่อให้ quantity × unitPrice ได้ยอดเท่ากับราคาที่อนุมัติ (กัน LCL คิดซ้ำ ×CBM)
     const computed = computeQuotationTotals({
-      items: quotedLines.map((l) => ({
-        quantity: l.quantity,
-        unitPrice: l.sellingAmountThb ?? '0',
-        isTaxable: l.isVatApplicable,
-      })),
+      items: quotedLines.map((l) => {
+        const qty = new Decimal(l.quantity);
+        const sell = new Decimal(l.sellingAmountThb ?? '0');
+        const unit = qty.gt(0) ? sell.dividedBy(qty) : sell;
+        return {
+          quantity: l.quantity,
+          unitPrice: unit.toDecimalPlaces(6).toFixed(6),
+          isTaxable: l.isVatApplicable,
+        };
+      }),
       discountAmount: activeSelling.discountAmount,
       vatPercent: activeSelling.vatPercent,
     });
