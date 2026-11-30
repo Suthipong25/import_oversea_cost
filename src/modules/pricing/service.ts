@@ -530,53 +530,55 @@ export async function approveSellingRate(user: AuthUser, sellingRateId: string) 
     throw new Error('FORBIDDEN');
   }
 
-  const [existing] = await db
-    .select()
-    .from(sellingRates)
-    .where(eq(sellingRates.id, sellingRateId))
-    .limit(1);
-
-  if (!existing) throw new Error('NOT_FOUND');
-  if (existing.status !== 'Pending_Approval') {
-    throw new Error('INVALID_STATE');
-  }
-
-  // Enforce strict Maker-Checker when REQUIRE_AUTH=true
-  if (process.env.REQUIRE_AUTH === 'true' && existing.createdBy === user.id) {
-    throw new Error('MAKER_CHECKER_BLOCKED');
-  }
-
-  const lines = await db
-    .select()
-    .from(sellingRateCharges)
-    .where(eq(sellingRateCharges.sellingRateId, sellingRateId))
-    .orderBy(asc(sellingRateCharges.displayOrder));
-
-  const snapshotData = {
-    approvedAt: new Date().toISOString(),
-    approvedBy: user.id,
-    totalCostThb: existing.totalCostThb,
-    totalSellingBeforeVat: existing.totalSellingBeforeVat,
-    discountAmount: existing.discountAmount,
-    netSellingExclVat: existing.netSellingExclVat,
-    grossProfit: existing.grossProfit,
-    markupPercent: existing.markupPercent,
-    grossMarginPercent: existing.grossMarginPercent,
-    vatPercent: existing.vatPercent,
-    vatAmount: existing.vatAmount,
-    grandTotalSelling: existing.grandTotalSelling,
-    lines: lines.map((l) => ({
-      description: l.description,
-      category: l.category,
-      costAmountThb: l.costAmountThb,
-      sellingAmountThb: l.sellingAmountThb,
-      chargeUnit: l.chargeUnit,
-      quantity: l.quantity,
-      isVatApplicable: l.isVatApplicable,
-    })),
-  };
-
   return withUserContext(user, async (tx) => {
+    // ล็อกแถวใบราคาขายจนจบ transaction: กันกรณีฝ่ายขายแก้ไขพร้อมกัน ทำให้ Approved ถูกเขียนทับข้อมูลที่แก้ใหม่
+    const [existing] = await tx
+      .select()
+      .from(sellingRates)
+      .where(eq(sellingRates.id, sellingRateId))
+      .limit(1)
+      .for('update');
+
+    if (!existing) throw new Error('NOT_FOUND');
+    if (existing.status !== 'Pending_Approval') {
+      throw new Error('INVALID_STATE');
+    }
+
+    // Enforce strict Maker-Checker when REQUIRE_AUTH=true
+    if (process.env.REQUIRE_AUTH === 'true' && existing.createdBy === user.id) {
+      throw new Error('MAKER_CHECKER_BLOCKED');
+    }
+
+    const lines = await tx
+      .select()
+      .from(sellingRateCharges)
+      .where(eq(sellingRateCharges.sellingRateId, sellingRateId))
+      .orderBy(asc(sellingRateCharges.displayOrder));
+
+    const snapshotData = {
+      approvedAt: new Date().toISOString(),
+      approvedBy: user.id,
+      totalCostThb: existing.totalCostThb,
+      totalSellingBeforeVat: existing.totalSellingBeforeVat,
+      discountAmount: existing.discountAmount,
+      netSellingExclVat: existing.netSellingExclVat,
+      grossProfit: existing.grossProfit,
+      markupPercent: existing.markupPercent,
+      grossMarginPercent: existing.grossMarginPercent,
+      vatPercent: existing.vatPercent,
+      vatAmount: existing.vatAmount,
+      grandTotalSelling: existing.grandTotalSelling,
+      lines: lines.map((l) => ({
+        description: l.description,
+        category: l.category,
+        costAmountThb: l.costAmountThb,
+        sellingAmountThb: l.sellingAmountThb,
+        chargeUnit: l.chargeUnit,
+        quantity: l.quantity,
+        isVatApplicable: l.isVatApplicable,
+      })),
+    };
+
     const now = new Date();
     const [updated] = await tx
       .update(sellingRates)

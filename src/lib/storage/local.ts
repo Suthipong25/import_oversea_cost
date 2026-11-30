@@ -133,7 +133,8 @@ export async function savePrivateFile(
 export async function readPrivateFile(relPath: string): Promise<Buffer> {
   const root = getStorageRoot();
   const absPath = path.resolve(root, relPath);
-  if (!absPath.startsWith(root)) {
+  // ต้องเช็คด้วย separator: "/data/storage2/x" ผ่าน startsWith("/data/storage") ได้ถ้าไม่เติม path.sep
+  if (absPath !== root && !absPath.startsWith(root + path.sep)) {
     throw new Error('Invalid storage path traversal attempt.');
   }
   return readFile(absPath);
