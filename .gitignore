@@ -7,4 +7,5 @@ out/
 /storage/
 coverage/
 *.log
+*.tsbuildinfo
 .DS_Store

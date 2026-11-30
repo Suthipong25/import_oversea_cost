@@ -481,7 +481,7 @@ export function ShipmentWorkspaceClient(props: WorkspaceProps) {
   function fillSampleLine() {
     setAgentName("Delta");
     setPastedText(
-      `40 DV: USD 2,295.00 (75,800 THB)\n20 GP: USD 1,835.00 (60,600 THB)\nHANDING FEE (THB 200 / HBL): 200 THB\nCUSTOMER CLEARANCE: 400 THB\nSERVICE CHARGE: 200 THB\n1x40 TRANSPORTATION CHARGE: 5,500 THB WHT 55\n1x20 TRANSPORTATION CHARGE: 5,500 THB\nInsurance: 1,443.43 THB\nDest TRML HANDLG: 7,400 THB\nDEST DOC FEE: 1,500 THB\nEQPT CLEANING: 1,200 THB\nEquipment Maintenance Premium: 1,200 THB\nCIS / CIC: USD 210 (5,500 THB)`,
+      `40 DV: USD 2,295.00 (75,800 THB)\n20 GP: USD 1,835.00 (60,600 THB)\nHANDING FEE (THB 200 / HBL): 200 THB\nCUSTOMER CLEARANCE: 400 THB\nSERVICE CHARGE: 200 THB\n1x40 TRANSPORTATION CHARGE: 5,500 THB WHT 55\n1x20 TRANSPORTATION CHARGE: 5,500 THB\nInsurance: 1,443.43 THB\nDest TRML HANDLG: 7,400 THB\nD/O: 1,500 THB\nEQPT CLEANING: 1,200 THB\nEquipment Maintenance Premium: 1,200 THB\nCIS / CIC: USD 210 (5,500 THB)`,
     );
   }
 
@@ -548,7 +548,7 @@ export function ShipmentWorkspaceClient(props: WorkspaceProps) {
               type="button"
               onClick={handleExportCsv}
               disabled={props.rates.length === 0}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--border-default)] bg-[var(--surface-card)] hover:bg-[var(--surface-muted)] text-xs font-semibold disabled:opacity-40 ui-interactive"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--border-default)] bg-[var(--surface-card)] hover:bg-[var(--surface-muted)] text-xs font-semibold disabled:opacity-40 ui-interactive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
               <span>CSV</span>
@@ -558,12 +558,22 @@ export function ShipmentWorkspaceClient(props: WorkspaceProps) {
               target="_blank"
               rel="noreferrer"
               aria-disabled={props.rates.length === 0}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--border-default)] bg-[var(--surface-card)] hover:bg-[var(--brand)] hover:text-[var(--brand-fg)] hover:border-[var(--brand)] text-xs font-semibold ui-interactive ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--border-default)] bg-[var(--surface-card)] hover:bg-[var(--brand)] hover:text-[var(--brand-fg)] hover:border-[var(--brand)] text-xs font-semibold ui-interactive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                 props.rates.length === 0 ? "pointer-events-none opacity-40" : ""
               }`}
             >
               <Printer className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Export PDF (A4)</span>
+            </a>
+            <a
+              href={`/api/shipments/${props.shipment.id}/compare-pdf?download=1`}
+              aria-disabled={props.rates.length === 0}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--border-default)] bg-[var(--surface-subtle)] hover:bg-[var(--surface-muted)] text-xs font-semibold ui-interactive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                props.rates.length === 0 ? "pointer-events-none opacity-40" : ""
+              }`}
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Download PDF</span>
             </a>
           </div>
         </div>

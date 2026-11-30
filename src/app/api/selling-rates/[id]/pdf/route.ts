@@ -160,6 +160,11 @@ export async function GET(
     });
   } catch (err) {
     console.error('Render Approve Request PDF error:', err);
-    return fail('INTERNAL_SERVER_ERROR', 'สร้างไฟล์ PDF ไม่สำเร็จ', 500);
+    return fail(
+      'INTERNAL_SERVER_ERROR',
+      'สร้างไฟล์ PDF ไม่สำเร็จ',
+      500,
+      err instanceof Error ? err.message : undefined
+    );
   }
 }

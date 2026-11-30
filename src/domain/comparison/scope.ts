@@ -172,14 +172,36 @@ export function parseVolumeMultiplierFromSummary(summary: string | null | undefi
 }
 
 /**
- * ตรวจสอบว่ารายการค่าใช้จ่ายนี้เป็นหมวด Destination Charge (ปลายทาง / Dest_Port) หรือไม่
- * กฎทางธุรกิจ: Destination Charge ต้องคงค่าเดิมตามที่ใส่ไว้เสมอ ต่อให้จำนวนของ/ปริมาตรเพิ่มขึ้น
+ * ตรวจสอบว่ารายการค่าใช้จ่ายนี้เป็นหมวด Destination Charge ที่ต้องล็อกค่าคงที่หรือไม่
+ * กฎทางธุรกิจ:
+ * - THC, CFS และ PORT CHARGES ต้องไม่คงที่ (แปรผันและคูณตามจำนวนตู้/ปริมาตร CBM, W/M, R/T เสมอ เช่น PORT CHARGES USD 40 / RT หรือ CBM)
+ * - รายการ Destination Charge อื่นๆ (เช่น D/O, Dest TRML HANDLG, EQPT CLEANING, EMP, CIS/CIC) คงค่าเดิมตามที่ใส่ไว้
  */
 export function isDestinationCharge(rawChargeName: string, category?: string | null): boolean {
+  if (
+    /\b(?:thc|dthc|othc|cfs|port\s*charges?|terminal\s*handling|container\s*freight\s*station)\b/i.test(
+      rawChargeName
+    )
+  ) {
+    return false;
+  }
   if (category === 'Dest_Port') return true;
   if (category && category !== 'Other') return false;
 
-  return /\b(?:dest\b|destination|dthc|trml\s*handlg|terminal\s*handling|thc\b|d\/?o\s*fee|delivery\s*order|eqpt\s*cleaning|container\s*cleaning|cleaning\s*fee|equipment\s*maintenance|maintenance\s*premium|emp\b|cis\s*\/\s*cic|\bcis\b|\bcic\b|cfs\b|seal\s*fee|\bseal\b|e-seal|fac\b|status\s*fee|pcs\b|port\s*congestion)\b/i.test(
+  return /\b(?:d\s*\/\s*o\b|d\/?o\s*fee|delivery\s*order|dest\b|destination|trml\s*handlg|eqpt\s*cleaning|container\s*cleaning|cleaning\s*fee|equipment\s*maintenance|maintenance\s*premium|emp\b|cis\s*\/\s*cic|\bcis\b|\bcic\b|seal\s*fee|\bseal\b|e-seal|fac\b|status\s*fee|pcs\b|port\s*congestion)\b/i.test(
+    rawChargeName
+  );
+}
+
+/**
+ * ตรวจสอบว่ารายการค่าใช้จ่ายนี้เป็น Local Charges ฝั่งไทย/ขนส่งในประเทศ/เคลียร์ศุลกากร
+ * ที่แต่ละครั้งจะคิดไม่เหมือนกัน (แยกออกจากตารางค่าใช้จ่ายฝั่ง Agent)
+ */
+export function isLocalCharge(rawChargeName: string, category?: string | null): boolean {
+  if (category === 'TH_Local_Transport' || category === 'Insurance_Misc') {
+    return true;
+  }
+  return /\b(?:customs|clearance|customer\s*clearance|ชิปปิ้ง|พิธีการ|truck|trucking|transport|transportation|inland|haulage|handing\s*fee|handling\s*hbl|service\s*charge|service\s*fee|insurance|local\s*charge)\b/i.test(
     rawChargeName
   );
 }

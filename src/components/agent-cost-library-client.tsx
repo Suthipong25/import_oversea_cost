@@ -25,6 +25,7 @@ import type { ShipmentListItem } from '@/modules/shipments/repo';
 import type { LiveFxSnapshot } from '@/lib/fx/live-rate';
 import {
   isDestinationCharge,
+  isLocalCharge,
   parseVolumeMultiplierFromSummary,
 } from '@/domain/comparison/scope';
 import { DeleteShipmentButton } from '@/components/delete-shipment-button';
@@ -191,6 +192,9 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
   const [newLineName, setNewLineName] = useState('');
   const [newLineThb, setNewLineThb] = useState('');
   const [newLineUsd, setNewLineUsd] = useState('');
+  const [newLocalLineName, setNewLocalLineName] = useState('');
+  const [newLocalLineThb, setNewLocalLineThb] = useState('');
+  const [newLocalLineUsd, setNewLocalLineUsd] = useState('');
 
   const activeDetailItem = useMemo(
     () => props.initialItems.find((it) => it.id === activeDetailId) ?? null,
@@ -459,10 +463,15 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
     });
   }
 
-  async function handleAddChargeLine(e: React.FormEvent) {
+  async function handleAddChargeLine(e: React.FormEvent, targetGroup: 'AGENT' | 'LOCAL' = 'AGENT') {
     e.preventDefault();
-    if (!activeDetailItem || !newLineName.trim()) return;
-    if (!newLineThb.trim() && !newLineUsd.trim()) {
+    const isLocalGroup = targetGroup === 'LOCAL';
+    const rawName = (isLocalGroup ? newLocalLineName : newLineName).trim();
+    const rawThb = (isLocalGroup ? newLocalLineThb : newLineThb).trim();
+    const rawUsd = (isLocalGroup ? newLocalLineUsd : newLineUsd).trim();
+
+    if (!activeDetailItem || !rawName) return;
+    if (!rawThb && !rawUsd) {
       setError('กรุณากรอกยอดเงิน THB หรือ USD อย่างน้อย 1 ช่อง');
       return;
     }
@@ -473,20 +482,29 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
       const matchedCatalog = props.catalog.find(
         (c) =>
           !c.isSectionHeader &&
-          c.nameEn.toLowerCase() === newLineName.trim().toLowerCase()
+          c.nameEn.toLowerCase() === rawName.toLowerCase()
       );
+      const defaultCategory = isLocalGroup ? 'TH_Local_Transport' : 'Ocean';
+      const resolvedCategory = matchedCatalog
+        ? isLocalGroup && !isLocalCharge(matchedCatalog.nameEn, matchedCatalog.category)
+          ? 'TH_Local_Transport'
+          : !isLocalGroup && isLocalCharge(matchedCatalog.nameEn, matchedCatalog.category)
+            ? 'Ocean'
+            : matchedCatalog.category
+        : defaultCategory;
+
       const res = await fetch(`/api/rates/${activeDetailItem.id}/charges`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           chargeCatalogId: matchedCatalog?.id ?? null,
-          rawChargeName: newLineName.trim(),
-          category: matchedCatalog?.category ?? 'Other',
+          rawChargeName: rawName,
+          category: resolvedCategory,
           cellStatus: 'QUOTED',
           whtAmount: '0',
           vatAmount: '0',
-          amountThb: newLineThb.trim(),
-          amountUsd: newLineUsd.trim(),
+          amountThb: rawThb,
+          amountUsd: rawUsd,
         }),
       });
       const json = (await res.json()) as { success: boolean; error?: { message?: string } };
@@ -494,9 +512,15 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
         setError(json.error?.message ?? 'เพิ่มบรรทัดไม่สำเร็จ');
         return;
       }
-      setNewLineName('');
-      setNewLineThb('');
-      setNewLineUsd('');
+      if (isLocalGroup) {
+        setNewLocalLineName('');
+        setNewLocalLineThb('');
+        setNewLocalLineUsd('');
+      } else {
+        setNewLineName('');
+        setNewLineThb('');
+        setNewLineUsd('');
+      }
       router.refresh();
     } finally {
       setDetailBusy(false);
@@ -542,35 +566,63 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
     return new Decimal(1);
   }, [savedDetailMultiplier, liveDetailMultiplier]);
 
-  const liveDetailTotals = useMemo(() => {
-    if (!activeDetailItem) {
-      return { whtThb: '0.0000', vatThb: '0.0000', amountThb: '0.0000', amountUsd: '0.0000' };
-    }
-    if (liveDetailRatio.eq(1)) return activeDetailItem.totals;
+  const { agentCharges, localCharges, agentDetailTotals, localDetailTotals, liveDetailTotals } =
+    useMemo(() => {
+      const zero = { whtThb: '0.0000', vatThb: '0.0000', amountThb: '0.0000', amountUsd: '0.0000' };
+      if (!activeDetailItem) {
+        return {
+          agentCharges: [] as StandaloneAgentCostItem['charges'],
+          localCharges: [] as StandaloneAgentCostItem['charges'],
+          agentDetailTotals: zero,
+          localDetailTotals: zero,
+          liveDetailTotals: zero,
+        };
+      }
 
-    let wht = new Decimal(0);
-    let vat = new Decimal(0);
-    let thb = new Decimal(0);
-    let usd = new Decimal(0);
+      const agentList = activeDetailItem.charges.filter(
+        (ch) => !isLocalCharge(ch.rawChargeName, ch.category)
+      );
+      const localList = activeDetailItem.charges.filter((ch) =>
+        isLocalCharge(ch.rawChargeName, ch.category)
+      );
 
-    for (const ch of activeDetailItem.charges) {
-      if (ch.cellStatus !== 'QUOTED') continue;
-      const isDest = isDestinationCharge(ch.rawChargeName, ch.category);
-      const rowRatio = isDest ? new Decimal(1) : liveDetailRatio;
+      const calcGroupTotals = (rows: StandaloneAgentCostItem['charges']) => {
+        let wht = new Decimal(0);
+        let vat = new Decimal(0);
+        let thb = new Decimal(0);
+        let usd = new Decimal(0);
 
-      if (ch.whtAmount) wht = wht.plus(new Decimal(ch.whtAmount).times(rowRatio));
-      if (ch.vatAmount) vat = vat.plus(new Decimal(ch.vatAmount).times(rowRatio));
-      if (ch.amountThb) thb = thb.plus(new Decimal(ch.amountThb).times(rowRatio));
-      if (ch.amountUsd) usd = usd.plus(new Decimal(ch.amountUsd).times(rowRatio));
-    }
+        for (const ch of rows) {
+          if (ch.cellStatus !== 'QUOTED') continue;
+          const isDest = isDestinationCharge(ch.rawChargeName, ch.category);
+          const rowRatio = isDest ? new Decimal(1) : liveDetailRatio;
 
-    return {
-      whtThb: wht.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4),
-      vatThb: vat.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4),
-      amountThb: thb.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4),
-      amountUsd: usd.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4),
-    };
-  }, [activeDetailItem, liveDetailRatio]);
+          if (ch.whtAmount) wht = wht.plus(new Decimal(ch.whtAmount).times(rowRatio));
+          if (ch.vatAmount) vat = vat.plus(new Decimal(ch.vatAmount).times(rowRatio));
+          if (ch.amountThb) thb = thb.plus(new Decimal(ch.amountThb).times(rowRatio));
+          if (ch.amountUsd) usd = usd.plus(new Decimal(ch.amountUsd).times(rowRatio));
+        }
+
+        return {
+          whtThb: wht.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4),
+          vatThb: vat.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4),
+          amountThb: thb.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4),
+          amountUsd: usd.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4),
+        };
+      };
+
+      const agentSum = calcGroupTotals(agentList);
+      const localSum = calcGroupTotals(localList);
+      const grandSum = calcGroupTotals(activeDetailItem.charges);
+
+      return {
+        agentCharges: agentList,
+        localCharges: localList,
+        agentDetailTotals: agentSum,
+        localDetailTotals: localSum,
+        liveDetailTotals: grandSum,
+      };
+    }, [activeDetailItem, liveDetailRatio]);
 
   async function saveDetailMetaValues(nextSummaryOverride?: string) {
     if (!activeDetailItem || detailBusy) return;
@@ -1715,201 +1767,474 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
                 </div>
               </div>
 
-              {/* Editable Itemized Charges Table */}
-              <div className="space-y-2.5">
-                <h3 className="font-bold text-sm text-[var(--text-primary)]">
-                  รายละเอียดค่าใช้จ่าย ({activeDetailItem.charges.length} บรรทัด — แก้ตัวเลขแล้วกดออกช่องเพื่อบันทึก)
-                </h3>
+              {/* 3-Table Split: 1. Agent Charges, 2. Local Charges, 3. Combined Total (1 + 2) */}
+              <div className="space-y-5">
+                {/* ตารางที่ 1: รายละเอียดค่าใช้จ่าย ฝั่ง Agent */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-bold text-sm text-[var(--text-primary)]">
+                      1. ตารางรายละเอียดค่าใช้จ่าย ฝั่ง Agent ({agentCharges.length} บรรทัด)
+                    </h3>
+                    <span className="text-[11px] text-[var(--text-muted)]">
+                      แก้ตัวเลขแล้วกดออกช่องเพื่อบันทึก
+                    </span>
+                  </div>
 
-                <div className="rounded-xl border border-[var(--border-default)] overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="bg-[var(--surface-subtle)] border-b border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]">
-                        <th className="py-2.5 px-3 font-semibold">หัวข้อค่าใช้จ่าย (Item)</th>
-                        <th className="py-2.5 px-2 font-semibold text-right w-20">WHT</th>
-                        <th className="py-2.5 px-2 font-semibold text-right w-20">VAT</th>
-                        <th className="py-2.5 px-2 font-semibold text-right w-28">THB</th>
-                        <th className="py-2.5 px-2 font-semibold text-right w-24">USD</th>
-                        <th className="py-2.5 px-1.5 w-8" />
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[var(--border-subtle)]">
-                      {activeDetailItem.charges.map((ch) => {
-                        const isDest = isDestinationCharge(ch.rawChargeName, ch.category);
-                        const rowRatio = isDest ? new Decimal(1) : liveDetailRatio;
-                        const displayWht = scaleValueByRatio(ch.whtAmount, rowRatio) ?? ch.whtAmount;
-                        const displayVat = scaleValueByRatio(ch.vatAmount, rowRatio) ?? ch.vatAmount;
-                        const displayThb = scaleValueByRatio(ch.amountThb, rowRatio);
-                        const displayUsd = scaleValueByRatio(ch.amountUsd, rowRatio);
+                  <div className="rounded-xl border border-[var(--border-default)] overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-[var(--surface-subtle)] border-b border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]">
+                          <th className="py-2.5 px-3 font-semibold">หัวข้อค่าใช้จ่าย ฝั่ง Agent (Item)</th>
+                          <th className="py-2.5 px-2 font-semibold text-right w-20">WHT</th>
+                          <th className="py-2.5 px-2 font-semibold text-right w-20">VAT</th>
+                          <th className="py-2.5 px-2 font-semibold text-right w-28">THB</th>
+                          <th className="py-2.5 px-2 font-semibold text-right w-24">USD</th>
+                          <th className="py-2.5 px-1.5 w-8" />
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--border-subtle)]">
+                        {agentCharges.map((ch) => {
+                          const isDest = isDestinationCharge(ch.rawChargeName, ch.category);
+                          const rowRatio = isDest ? new Decimal(1) : liveDetailRatio;
+                          const displayWht = scaleValueByRatio(ch.whtAmount, rowRatio) ?? ch.whtAmount;
+                          const displayVat = scaleValueByRatio(ch.vatAmount, rowRatio) ?? ch.vatAmount;
+                          const displayThb = scaleValueByRatio(ch.amountThb, rowRatio);
+                          const displayUsd = scaleValueByRatio(ch.amountUsd, rowRatio);
 
-                        return (
-                          <tr
-                            key={`${ch.id}-${displayWht}-${displayVat}-${displayThb ?? ''}-${displayUsd ?? ''}`}
-                            className="hover:bg-[var(--surface-subtle)]/60"
-                          >
-                            <td className="py-2 px-3 font-medium text-[var(--text-primary)]">
-                              <div className="flex items-center justify-between gap-1.5">
-                                <span>{ch.rawChargeName}</span>
-                                {isDest && (
-                                  <span
-                                    title="Destination Charge คงค่าเดิมตามที่ใส่ไว้ ไม่คูณเพิ่มตามจำนวนของ"
-                                    className="px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200 text-[9px] font-semibold shrink-0"
-                                  >
-                                    Dest (คงที่)
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-                            <td className="py-1.5 px-1.5">
-                              <input
-                                type="text"
-                                aria-label={`WHT for ${ch.rawChargeName}`}
-                                defaultValue={fmtInput(displayWht)}
-                                onBlur={(e) => {
-                                  if (e.target.value !== fmtInput(displayWht)) {
-                                    handleSaveChargeCell(activeDetailItem.id, ch, {
-                                      whtAmount: e.target.value || '0',
-                                    });
-                                  }
-                                }}
-                                className="w-full px-1.5 py-1 rounded border border-[var(--border-subtle)] text-right tabular-nums"
-                              />
-                            </td>
-                            <td className="py-1.5 px-1.5">
-                              <input
-                                type="text"
-                                aria-label={`VAT for ${ch.rawChargeName}`}
-                                defaultValue={fmtInput(displayVat)}
-                                onBlur={(e) => {
-                                  if (e.target.value !== fmtInput(displayVat)) {
-                                    handleSaveChargeCell(activeDetailItem.id, ch, {
-                                      vatAmount: e.target.value || '0',
-                                    });
-                                  }
-                                }}
-                                className="w-full px-1.5 py-1 rounded border border-[var(--border-subtle)] text-right tabular-nums"
-                              />
-                            </td>
-                            <td className="py-1.5 px-1.5">
-                              <input
-                                type="text"
-                                aria-label={`THB for ${ch.rawChargeName}`}
-                                defaultValue={fmtInput(displayThb)}
-                                onBlur={(e) => {
-                                  if (e.target.value !== fmtInput(displayThb)) {
-                                    handleSaveChargeCell(activeDetailItem.id, ch, {
-                                      amountThb: e.target.value,
-                                    });
-                                  }
-                                }}
-                                className="w-full px-2 py-1 rounded border border-[var(--border-default)] text-right tabular-nums font-semibold"
-                              />
-                            </td>
-                            <td className="py-1.5 px-1.5">
-                              <input
-                                type="text"
-                                aria-label={`USD for ${ch.rawChargeName}`}
-                                defaultValue={fmtInput(displayUsd)}
-                                onBlur={(e) => {
-                                  if (e.target.value !== fmtInput(displayUsd)) {
-                                    handleSaveChargeCell(activeDetailItem.id, ch, {
-                                      amountUsd: e.target.value,
-                                    });
-                                  }
-                                }}
-                                className="w-full px-1.5 py-1 rounded border border-[var(--border-subtle)] text-right tabular-nums"
-                              />
-                            </td>
-                            <td className="py-1.5 px-1 text-center">
-                              <button
-                                type="button"
-                                aria-label={`ลบบรรทัด ${ch.rawChargeName}`}
-                                disabled={detailBusy}
-                                onClick={() => handleRemoveChargeRow(activeDetailItem.id, ch)}
-                                className="p-1 text-[var(--text-muted)] hover:text-[var(--status-danger-fg)]"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                              </button>
+                          return (
+                            <tr
+                              key={`${ch.id}-${displayWht}-${displayVat}-${displayThb ?? ''}-${displayUsd ?? ''}`}
+                              className="hover:bg-[var(--surface-subtle)]/60"
+                            >
+                              <td className="py-2 px-3 font-medium text-[var(--text-primary)]">
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <span>{ch.rawChargeName}</span>
+                                  {isDest && (
+                                    <span
+                                      title="Destination Charge คงค่าเดิมตามที่ใส่ไว้ ไม่คูณเพิ่มตามจำนวนของ"
+                                      className="px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200 text-[9px] font-semibold shrink-0"
+                                    >
+                                      Dest (คงที่)
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-1.5 px-1.5">
+                                <input
+                                  type="text"
+                                  aria-label={`WHT for ${ch.rawChargeName}`}
+                                  defaultValue={fmtInput(displayWht)}
+                                  onBlur={(e) => {
+                                    if (e.target.value !== fmtInput(displayWht)) {
+                                      handleSaveChargeCell(activeDetailItem.id, ch, {
+                                        whtAmount: e.target.value || '0',
+                                      });
+                                    }
+                                  }}
+                                  className="w-full px-1.5 py-1 rounded border border-[var(--border-subtle)] text-right tabular-nums"
+                                />
+                              </td>
+                              <td className="py-1.5 px-1.5">
+                                <input
+                                  type="text"
+                                  aria-label={`VAT for ${ch.rawChargeName}`}
+                                  defaultValue={fmtInput(displayVat)}
+                                  onBlur={(e) => {
+                                    if (e.target.value !== fmtInput(displayVat)) {
+                                      handleSaveChargeCell(activeDetailItem.id, ch, {
+                                        vatAmount: e.target.value || '0',
+                                      });
+                                    }
+                                  }}
+                                  className="w-full px-1.5 py-1 rounded border border-[var(--border-subtle)] text-right tabular-nums"
+                                />
+                              </td>
+                              <td className="py-1.5 px-1.5">
+                                <input
+                                  type="text"
+                                  aria-label={`THB for ${ch.rawChargeName}`}
+                                  defaultValue={fmtInput(displayThb)}
+                                  onBlur={(e) => {
+                                    if (e.target.value !== fmtInput(displayThb)) {
+                                      handleSaveChargeCell(activeDetailItem.id, ch, {
+                                        amountThb: e.target.value,
+                                      });
+                                    }
+                                  }}
+                                  className="w-full px-2 py-1 rounded border border-[var(--border-default)] text-right tabular-nums font-semibold"
+                                />
+                              </td>
+                              <td className="py-1.5 px-1.5">
+                                <input
+                                  type="text"
+                                  aria-label={`USD for ${ch.rawChargeName}`}
+                                  defaultValue={fmtInput(displayUsd)}
+                                  onBlur={(e) => {
+                                    if (e.target.value !== fmtInput(displayUsd)) {
+                                      handleSaveChargeCell(activeDetailItem.id, ch, {
+                                        amountUsd: e.target.value,
+                                      });
+                                    }
+                                  }}
+                                  className="w-full px-1.5 py-1 rounded border border-[var(--border-subtle)] text-right tabular-nums"
+                                />
+                              </td>
+                              <td className="py-1.5 px-1 text-center">
+                                <button
+                                  type="button"
+                                  aria-label={`ลบบรรทัด ${ch.rawChargeName}`}
+                                  disabled={detailBusy}
+                                  onClick={() => handleRemoveChargeRow(activeDetailItem.id, ch)}
+                                  className="p-1 text-[var(--text-muted)] hover:text-[var(--status-danger-fg)]"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        {agentCharges.length === 0 && (
+                          <tr>
+                            <td colSpan={6} className="py-5 text-center text-[var(--text-muted)]">
+                              ยังไม่มีรายการค่าใช้จ่ายฝั่ง Agent — เพิ่มบรรทัดด้านล่างได้เลย
                             </td>
                           </tr>
-                        );
-                      })}
-                      {activeDetailItem.charges.length === 0 && (
-                        <tr>
-                          <td colSpan={6} className="py-6 text-center text-[var(--text-muted)]">
-                            ยังไม่มีรายการค่าใช้จ่าย — เพิ่มบรรทัดด้านล่างได้เลย
+                        )}
+                      </tbody>
+                      <tfoot>
+                        <tr className="bg-[var(--surface-subtle)] border-t border-[var(--border-default)] font-bold tabular-nums">
+                          <td className="py-2 px-3">
+                            รวมฝั่ง Agent (ข้อ 1) {liveDetailMultiplier > 1 ? `(×${liveDetailMultiplier})` : ''}
                           </td>
+                          <td className="py-2 px-2 text-right">
+                            {fmtMoney(agentDetailTotals.whtThb)}
+                          </td>
+                          <td className="py-2 px-2 text-right">
+                            {fmtMoney(agentDetailTotals.vatThb)}
+                          </td>
+                          <td className="py-2 px-2 text-right text-sm">
+                            {fmtMoney(agentDetailTotals.amountThb)}
+                          </td>
+                          <td className="py-2 px-2 text-right">
+                            {fmtMoney(agentDetailTotals.amountUsd)}
+                          </td>
+                          <td />
                         </tr>
-                      )}
-                    </tbody>
-                    <tfoot>
-                      <tr className="bg-[var(--surface-subtle)] border-t-2 border-[var(--text-primary)] font-bold tabular-nums">
-                        <td className="py-2.5 px-3">
-                          TOTAL {liveDetailMultiplier > 1 ? `(×${liveDetailMultiplier})` : ''}
-                        </td>
-                        <td className="py-2.5 px-2 text-right">
-                          {fmtMoney(liveDetailTotals.whtThb)}
-                        </td>
-                        <td className="py-2.5 px-2 text-right">
-                          {fmtMoney(liveDetailTotals.vatThb)}
-                        </td>
-                        <td className="py-2.5 px-2 text-right text-sm">
-                          {fmtMoney(liveDetailTotals.amountThb)}
-                        </td>
-                        <td className="py-2.5 px-2 text-right">
-                          {fmtMoney(liveDetailTotals.amountUsd)}
-                        </td>
-                        <td />
-                      </tr>
-                    </tfoot>
-                  </table>
+                      </tfoot>
+                    </table>
+                  </div>
+
+                  {/* Add New Agent Charge Line Form */}
+                  <form
+                    onSubmit={(e) => handleAddChargeLine(e, 'AGENT')}
+                    className="p-2.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-subtle)] flex flex-wrap items-center gap-2"
+                  >
+                    <input
+                      type="text"
+                      list="catalog-agent-subjects-list"
+                      aria-label="ชื่อหัวข้อค่าใช้จ่ายฝั่ง Agent ใหม่"
+                      value={newLineName}
+                      onChange={(e) => setNewLineName(e.target.value)}
+                      placeholder="+ เพิ่มรายการฝั่ง Agent (เช่น O/F, CFS, PORT CHARGES, D/O, THC)..."
+                      className="flex-1 min-w-[180px] px-2.5 py-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--surface-card)] text-xs"
+                    />
+                    <datalist id="catalog-agent-subjects-list">
+                      {props.catalog
+                        .filter((c) => !c.isSectionHeader && !isLocalCharge(c.nameEn, c.category))
+                        .map((c) => (
+                          <option key={c.id} value={c.nameEn} />
+                        ))}
+                    </datalist>
+                    <input
+                      type="text"
+                      aria-label="ยอดเงิน THB ฝั่ง Agent"
+                      value={newLineThb}
+                      onChange={(e) => setNewLineThb(e.target.value)}
+                      placeholder="THB"
+                      className="w-24 px-2.5 py-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--surface-card)] text-right tabular-nums"
+                    />
+                    <input
+                      type="text"
+                      aria-label="ยอดเงิน USD ฝั่ง Agent"
+                      value={newLineUsd}
+                      onChange={(e) => setNewLineUsd(e.target.value)}
+                      placeholder="USD"
+                      className="w-24 px-2.5 py-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--surface-card)] text-right tabular-nums"
+                    />
+                    <button
+                      type="submit"
+                      disabled={detailBusy}
+                      className="px-3 py-1.5 rounded-lg bg-[var(--brand)] text-[var(--brand-fg)] font-semibold disabled:opacity-50"
+                    >
+                      เพิ่ม
+                    </button>
+                  </form>
                 </div>
 
-                {/* Add New Charge Line Form */}
-                <form
-                  onSubmit={handleAddChargeLine}
-                  className="p-3 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-subtle)] flex flex-wrap items-center gap-2"
-                >
-                  <input
-                    type="text"
-                    list="catalog-subjects-list"
-                    aria-label="ชื่อหัวข้อค่าใช้จ่ายใหม่"
-                    value={newLineName}
-                    onChange={(e) => setNewLineName(e.target.value)}
-                    placeholder="+ ชื่อหัวข้อ (เช่น Booking Fee, THC, Seal Fee, VGM, CFS)..."
-                    className="flex-1 min-w-[180px] px-2.5 py-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--surface-card)] text-xs"
-                  />
-                  <datalist id="catalog-subjects-list">
-                    {props.catalog
-                      .filter((c) => !c.isSectionHeader)
-                      .map((c) => (
-                        <option key={c.id} value={c.nameEn} />
-                      ))}
-                  </datalist>
-                  <input
-                    type="text"
-                    aria-label="ยอดเงิน THB"
-                    value={newLineThb}
-                    onChange={(e) => setNewLineThb(e.target.value)}
-                    placeholder="THB"
-                    className="w-24 px-2.5 py-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--surface-card)] text-right tabular-nums"
-                  />
-                  <input
-                    type="text"
-                    aria-label="ยอดเงิน USD"
-                    value={newLineUsd}
-                    onChange={(e) => setNewLineUsd(e.target.value)}
-                    placeholder="USD"
-                    className="w-24 px-2.5 py-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--surface-card)] text-right tabular-nums"
-                  />
-                  <button
-                    type="submit"
-                    disabled={detailBusy}
-                    className="px-3 py-1.5 rounded-lg bg-[var(--brand)] text-[var(--brand-fg)] font-semibold disabled:opacity-50"
+                {/* ตารางที่ 2: ตาราง Local Charges ที่แต่ละครั้งจะคิดไม่เหมือนกัน */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-bold text-sm text-[var(--text-primary)]">
+                      2. ตาราง Local Charges — ที่แต่ละครั้งจะคิดไม่เหมือนกัน ({localCharges.length} บรรทัด)
+                    </h3>
+                    <span className="text-[11px] text-[var(--text-muted)]">
+                      เช่น CUSTOMS, TRUCKING FEE, HANDING FEE
+                    </span>
+                  </div>
+
+                  <div className="rounded-xl border border-[var(--border-default)] overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-[var(--surface-subtle)] border-b border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]">
+                          <th className="py-2.5 px-3 font-semibold">หัวข้อ Local Charges (Item)</th>
+                          <th className="py-2.5 px-2 font-semibold text-right w-20">WHT</th>
+                          <th className="py-2.5 px-2 font-semibold text-right w-20">VAT</th>
+                          <th className="py-2.5 px-2 font-semibold text-right w-28">THB</th>
+                          <th className="py-2.5 px-2 font-semibold text-right w-24">USD</th>
+                          <th className="py-2.5 px-1.5 w-8" />
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--border-subtle)]">
+                        {localCharges.map((ch) => {
+                          const isDest = isDestinationCharge(ch.rawChargeName, ch.category);
+                          const rowRatio = isDest ? new Decimal(1) : liveDetailRatio;
+                          const displayWht = scaleValueByRatio(ch.whtAmount, rowRatio) ?? ch.whtAmount;
+                          const displayVat = scaleValueByRatio(ch.vatAmount, rowRatio) ?? ch.vatAmount;
+                          const displayThb = scaleValueByRatio(ch.amountThb, rowRatio);
+                          const displayUsd = scaleValueByRatio(ch.amountUsd, rowRatio);
+
+                          return (
+                            <tr
+                              key={`${ch.id}-${displayWht}-${displayVat}-${displayThb ?? ''}-${displayUsd ?? ''}`}
+                              className="hover:bg-[var(--surface-subtle)]/60"
+                            >
+                              <td className="py-2 px-3 font-medium text-[var(--text-primary)]">
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <span>{ch.rawChargeName}</span>
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[9px] font-semibold shrink-0">
+                                    Local
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="py-1.5 px-1.5">
+                                <input
+                                  type="text"
+                                  aria-label={`WHT for ${ch.rawChargeName}`}
+                                  defaultValue={fmtInput(displayWht)}
+                                  onBlur={(e) => {
+                                    if (e.target.value !== fmtInput(displayWht)) {
+                                      handleSaveChargeCell(activeDetailItem.id, ch, {
+                                        whtAmount: e.target.value || '0',
+                                      });
+                                    }
+                                  }}
+                                  className="w-full px-1.5 py-1 rounded border border-[var(--border-subtle)] text-right tabular-nums"
+                                />
+                              </td>
+                              <td className="py-1.5 px-1.5">
+                                <input
+                                  type="text"
+                                  aria-label={`VAT for ${ch.rawChargeName}`}
+                                  defaultValue={fmtInput(displayVat)}
+                                  onBlur={(e) => {
+                                    if (e.target.value !== fmtInput(displayVat)) {
+                                      handleSaveChargeCell(activeDetailItem.id, ch, {
+                                        vatAmount: e.target.value || '0',
+                                      });
+                                    }
+                                  }}
+                                  className="w-full px-1.5 py-1 rounded border border-[var(--border-subtle)] text-right tabular-nums"
+                                />
+                              </td>
+                              <td className="py-1.5 px-1.5">
+                                <input
+                                  type="text"
+                                  aria-label={`THB for ${ch.rawChargeName}`}
+                                  defaultValue={fmtInput(displayThb)}
+                                  onBlur={(e) => {
+                                    if (e.target.value !== fmtInput(displayThb)) {
+                                      handleSaveChargeCell(activeDetailItem.id, ch, {
+                                        amountThb: e.target.value,
+                                      });
+                                    }
+                                  }}
+                                  className="w-full px-2 py-1 rounded border border-[var(--border-default)] text-right tabular-nums font-semibold"
+                                />
+                              </td>
+                              <td className="py-1.5 px-1.5">
+                                <input
+                                  type="text"
+                                  aria-label={`USD for ${ch.rawChargeName}`}
+                                  defaultValue={fmtInput(displayUsd)}
+                                  onBlur={(e) => {
+                                    if (e.target.value !== fmtInput(displayUsd)) {
+                                      handleSaveChargeCell(activeDetailItem.id, ch, {
+                                        amountUsd: e.target.value,
+                                      });
+                                    }
+                                  }}
+                                  className="w-full px-1.5 py-1 rounded border border-[var(--border-subtle)] text-right tabular-nums"
+                                />
+                              </td>
+                              <td className="py-1.5 px-1 text-center">
+                                <button
+                                  type="button"
+                                  aria-label={`ลบบรรทัด ${ch.rawChargeName}`}
+                                  disabled={detailBusy}
+                                  onClick={() => handleRemoveChargeRow(activeDetailItem.id, ch)}
+                                  className="p-1 text-[var(--text-muted)] hover:text-[var(--status-danger-fg)]"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        {localCharges.length === 0 && (
+                          <tr>
+                            <td colSpan={6} className="py-5 text-center text-[var(--text-muted)]">
+                              ยังไม่มีรายการ Local Charges — เพิ่มบรรทัดด้านล่างได้เลย
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                      <tfoot>
+                        <tr className="bg-[var(--surface-subtle)] border-t border-[var(--border-default)] font-bold tabular-nums">
+                          <td className="py-2 px-3">
+                            รวม Local Charges (ข้อ 2)
+                          </td>
+                          <td className="py-2 px-2 text-right">
+                            {fmtMoney(localDetailTotals.whtThb)}
+                          </td>
+                          <td className="py-2 px-2 text-right">
+                            {fmtMoney(localDetailTotals.vatThb)}
+                          </td>
+                          <td className="py-2 px-2 text-right text-sm">
+                            {fmtMoney(localDetailTotals.amountThb)}
+                          </td>
+                          <td className="py-2 px-2 text-right">
+                            {fmtMoney(localDetailTotals.amountUsd)}
+                          </td>
+                          <td />
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+
+                  {/* Add New Local Charge Line Form */}
+                  <form
+                    onSubmit={(e) => handleAddChargeLine(e, 'LOCAL')}
+                    className="p-2.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-subtle)] flex flex-wrap items-center gap-2"
                   >
-                    เพิ่ม
-                  </button>
-                </form>
+                    <input
+                      type="text"
+                      list="catalog-local-subjects-list"
+                      aria-label="ชื่อหัวข้อ Local Charge ใหม่"
+                      value={newLocalLineName}
+                      onChange={(e) => setNewLocalLineName(e.target.value)}
+                      placeholder="+ เพิ่มรายการ Local Charge (เช่น CUSTOMS, TRUCKING FEE, HANDING FEE)..."
+                      className="flex-1 min-w-[180px] px-2.5 py-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--surface-card)] text-xs"
+                    />
+                    <datalist id="catalog-local-subjects-list">
+                      {props.catalog
+                        .filter((c) => !c.isSectionHeader && isLocalCharge(c.nameEn, c.category))
+                        .map((c) => (
+                          <option key={c.id} value={c.nameEn} />
+                        ))}
+                    </datalist>
+                    <input
+                      type="text"
+                      aria-label="ยอดเงิน THB Local Charge"
+                      value={newLocalLineThb}
+                      onChange={(e) => setNewLocalLineThb(e.target.value)}
+                      placeholder="THB"
+                      className="w-24 px-2.5 py-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--surface-card)] text-right tabular-nums"
+                    />
+                    <input
+                      type="text"
+                      aria-label="ยอดเงิน USD Local Charge"
+                      value={newLocalLineUsd}
+                      onChange={(e) => setNewLocalLineUsd(e.target.value)}
+                      placeholder="USD"
+                      className="w-24 px-2.5 py-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--surface-card)] text-right tabular-nums"
+                    />
+                    <button
+                      type="submit"
+                      disabled={detailBusy}
+                      className="px-3 py-1.5 rounded-lg bg-[var(--brand)] text-[var(--brand-fg)] font-semibold disabled:opacity-50"
+                    >
+                      เพิ่ม
+                    </button>
+                  </form>
+                </div>
+
+                {/* ตารางที่ 3: ตารางรวมทั้งหมดและทั้งข้อ 1. และ 2. */}
+                <div className="space-y-2">
+                  <h3 className="font-bold text-sm text-[var(--text-primary)]">
+                    3. ตารางรวมทั้งหมด (ทั้งข้อ 1. และ ข้อ 2.)
+                  </h3>
+
+                  <div className="rounded-xl border-2 border-[var(--text-primary)]/20 bg-[var(--surface-card)] overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-[var(--surface-subtle)] border-b border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]">
+                          <th className="py-2.5 px-3 font-semibold">หมวดหมู่สรุปรวม (Summary)</th>
+                          <th className="py-2.5 px-2 font-semibold text-right w-20">WHT</th>
+                          <th className="py-2.5 px-2 font-semibold text-right w-20">VAT</th>
+                          <th className="py-2.5 px-2 font-semibold text-right w-28">THB</th>
+                          <th className="py-2.5 px-2 font-semibold text-right w-24">USD</th>
+                          <th className="py-2.5 px-1.5 w-8" />
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--border-subtle)] tabular-nums">
+                        <tr>
+                          <td className="py-2 px-3 font-medium text-[var(--text-secondary)]">
+                            1. รวมรายละเอียดค่าใช้จ่าย ฝั่ง Agent ({agentCharges.length} รายการ)
+                          </td>
+                          <td className="py-2 px-2 text-right">{fmtMoney(agentDetailTotals.whtThb)}</td>
+                          <td className="py-2 px-2 text-right">{fmtMoney(agentDetailTotals.vatThb)}</td>
+                          <td className="py-2 px-2 text-right font-semibold text-[var(--text-primary)]">
+                            {fmtMoney(agentDetailTotals.amountThb)}
+                          </td>
+                          <td className="py-2 px-2 text-right">{fmtMoney(agentDetailTotals.amountUsd)}</td>
+                          <td />
+                        </tr>
+                        <tr>
+                          <td className="py-2 px-3 font-medium text-[var(--text-secondary)]">
+                            2. รวม Local Charges ({localCharges.length} รายการ)
+                          </td>
+                          <td className="py-2 px-2 text-right">{fmtMoney(localDetailTotals.whtThb)}</td>
+                          <td className="py-2 px-2 text-right">{fmtMoney(localDetailTotals.vatThb)}</td>
+                          <td className="py-2 px-2 text-right font-semibold text-[var(--text-primary)]">
+                            {fmtMoney(localDetailTotals.amountThb)}
+                          </td>
+                          <td className="py-2 px-2 text-right">{fmtMoney(localDetailTotals.amountUsd)}</td>
+                          <td />
+                        </tr>
+                      </tbody>
+                      <tfoot>
+                        <tr className="bg-[var(--surface-subtle)] border-t-2 border-[var(--text-primary)] font-bold tabular-nums">
+                          <td className="py-2.5 px-3 text-[var(--text-primary)]">
+                            TOTAL รวมทั้งหมด (ข้อ 1 + ข้อ 2) {liveDetailMultiplier > 1 ? `(×${liveDetailMultiplier})` : ''}
+                          </td>
+                          <td className="py-2.5 px-2 text-right">
+                            {fmtMoney(liveDetailTotals.whtThb)}
+                          </td>
+                          <td className="py-2.5 px-2 text-right">
+                            {fmtMoney(liveDetailTotals.vatThb)}
+                          </td>
+                          <td className="py-2.5 px-2 text-right text-sm text-[var(--accent)]">
+                            {fmtMoney(liveDetailTotals.amountThb)}
+                          </td>
+                          <td className="py-2.5 px-2 text-right">
+                            {fmtMoney(liveDetailTotals.amountUsd)}
+                          </td>
+                          <td />
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                </div>
               </div>
 
               {/* Raw Source Text (if pasted or extracted from PDF) */}

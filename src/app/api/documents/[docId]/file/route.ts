@@ -44,7 +44,7 @@ export async function GET(
 
     const cspHeader =
       doc.mimeType === 'application/pdf'
-        ? "default-src 'self' 'unsafe-inline' blob: data:; object-src 'self' blob:; frame-ancestors 'self'"
+        ? "default-src 'none'; object-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'self'"
         : "default-src 'none'; img-src 'self' data: blob:; style-src 'unsafe-inline'; frame-ancestors 'self'";
 
     return new Response(new Uint8Array(buffer), {

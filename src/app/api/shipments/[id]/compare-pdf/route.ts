@@ -87,6 +87,11 @@ export async function GET(
       return fail('FORBIDDEN', 'Access denied', 403);
     }
     console.error('Render compare cost PDF error:', err);
-    return fail('INTERNAL_SERVER_ERROR', 'สร้างไฟล์ PDF ไม่สำเร็จ', 500);
+    return fail(
+      'INTERNAL_SERVER_ERROR',
+      'สร้างไฟล์ PDF ไม่สำเร็จ',
+      500,
+      err instanceof Error ? err.message : undefined
+    );
   }
 }

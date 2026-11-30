@@ -417,6 +417,7 @@ export function SellingRateClient(props: SellingRateWorkspaceProps) {
     : '';
 
   async function handleOpenPdf() {
+    if (saving) return;
     setError(null);
     if (
       currentStatus === 'Draft' ||
@@ -495,14 +496,14 @@ export function SellingRateClient(props: SellingRateWorkspaceProps) {
               type="button"
               disabled={saving}
               onClick={handleOpenPdf}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-default)] bg-[var(--surface-card)] hover:bg-[var(--brand)] hover:text-[var(--brand-fg)] hover:border-[var(--brand)] text-xs font-semibold disabled:opacity-50 ui-interactive"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-default)] bg-[var(--surface-card)] hover:bg-[var(--brand)] hover:text-[var(--brand-fg)] hover:border-[var(--brand)] text-xs font-semibold disabled:opacity-50 ui-interactive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
               <Printer className="w-3.5 h-3.5" aria-hidden="true" />
               <span>{saving ? 'กำลังสร้าง PDF...' : 'Export PDF (A4)'}</span>
             </button>
             <a
               href={`/api/selling-rates/${sellingRateId}/pdf?download=1`}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-default)] bg-[var(--surface-subtle)] hover:bg-[var(--surface-muted)] text-xs font-semibold ui-interactive"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-default)] bg-[var(--surface-subtle)] hover:bg-[var(--surface-muted)] text-xs font-semibold ui-interactive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
               <span>Download PDF</span>
             </a>

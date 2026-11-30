@@ -17,6 +17,7 @@ import {
 import { writeAuditLog } from '@/lib/audit/logger';
 import { canViewAllShipments, hasPermission } from '@/lib/auth/rbac';
 import type { AuthUser } from '@/lib/auth/session';
+import { isDestinationCharge } from '@/domain/comparison/scope';
 import { calculateSellingRate } from '@/domain/pricing/calculator';
 import type {
   RequestApprovalInput,
@@ -220,7 +221,7 @@ export async function getOrInitSellingRateWorkspace(user: AuthUser, shipmentId: 
               quantity:
                 isLcl &&
                 lclVolume > 1 &&
-                c.category !== 'Dest_Port' &&
+                !isDestinationCharge(c.rawChargeName, c.category) &&
                 (c.chargeUnit === 'PER_CBM' || c.chargeUnit === 'PER_WM' || c.chargeUnit === 'PER_RT')
                   ? lclVolume.toFixed(2)
                   : '1.00',

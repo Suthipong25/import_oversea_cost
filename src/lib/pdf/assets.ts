@@ -8,19 +8,34 @@ const LOGO_PATH = path.resolve(process.cwd(), 'public/perkin-logo.jpg');
 let fontsRegistered = false;
 let cachedLogo: { data: Buffer; format: 'jpg' } | null | undefined;
 
+function resolveFontSrc(fileName: string): string {
+  const filePath = path.join(FONTS_DIR, fileName);
+  try {
+    if (existsSync(filePath)) {
+      const buf = readFileSync(filePath);
+      return `data:font/ttf;base64,${buf.toString('base64')}`;
+    }
+  } catch {
+    // Fall back to file path if synchronous read fails
+  }
+  return filePath;
+}
+
 /**
  * ลงทะเบียนฟอนต์ภาษาไทย Sarabun (Regular + Bold) สำหรับ @react-pdf/renderer เพียงครั้งเดียว
  * ใช้ร่วมกันทั้ง 3 เอกสาร PDF: Compare Cost, Sale Price Approve Request และ Quotation
+ * โดยแปลงเป็น Base64 Data URL เพื่อให้ทำงานบน Vercel Serverless ได้เสถียร 100%
  */
 export function ensurePdfFontsRegistered(): void {
   if (fontsRegistered) return;
   Font.register({
     family: 'Sarabun',
     fonts: [
-      { src: path.join(FONTS_DIR, 'Sarabun-Regular.ttf'), fontWeight: 'normal' },
-      { src: path.join(FONTS_DIR, 'Sarabun-Bold.ttf'), fontWeight: 'bold' },
+      { src: resolveFontSrc('Sarabun-Regular.ttf'), fontWeight: 'normal' },
+      { src: resolveFontSrc('Sarabun-Bold.ttf'), fontWeight: 'bold' },
     ],
   });
+  Font.registerHyphenationCallback((word) => [word]);
   fontsRegistered = true;
 }
 
