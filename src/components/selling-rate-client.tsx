@@ -133,6 +133,7 @@ export function SellingRateClient(props: SellingRateWorkspaceProps) {
       : ''
   );
   const [vatPercent, setVatPercent] = useState(props.sellingRate?.vatPercent ?? '7.00');
+  const [profitPercent, setProfitPercent] = useState('');
   const [requestNotes, setRequestNotes] = useState(props.sellingRate?.requestNotes ?? '');
   const [saving, setSaving] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
@@ -240,8 +241,55 @@ export function SellingRateClient(props: SellingRateWorkspaceProps) {
     setDocMeta((prev) => ({ ...prev, ...patch }));
   }
 
+  function calcSellingFromCost(costStr: string, pctStr: string): string {
+    const cleanedPct = pctStr.trim().replace(/[+%]/g, '');
+    if (!cleanedPct || cleanedPct === '-') return '';
+    try {
+      const pct = new Decimal(cleanedPct);
+      if (!pct.isFinite() || pct.lt(0)) return '';
+      const cost = parseDec(costStr);
+      if (cost.lte(0)) return '';
+      return cost
+        .times(new Decimal(1).plus(pct.dividedBy(100)))
+        .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+        .toFixed(2);
+    } catch {
+      return '';
+    }
+  }
+
+  function handleProfitPercentChange(nextRaw: string) {
+    setProfitPercent(nextRaw);
+    const cleaned = nextRaw.trim().replace(/[+%]/g, '');
+    if (!cleaned) {
+      setLines((prev) => prev.map((row) => ({ ...row, sellingAmountThb: '' })));
+      return;
+    }
+    try {
+      const pct = new Decimal(cleaned);
+      if (!pct.isFinite() || pct.lt(0)) return;
+      setLines((prev) =>
+        prev.map((row) => ({
+          ...row,
+          sellingAmountThb: calcSellingFromCost(row.costAmountThb, cleaned),
+        }))
+      );
+    } catch {
+      // Ignore partial non-numeric input while typing
+    }
+  }
+
   function updateLine(index: number, patch: Partial<SellingLineRow>) {
-    setLines((prev) => prev.map((row, i) => (i === index ? { ...row, ...patch } : row)));
+    setLines((prev) =>
+      prev.map((row, i) => {
+        if (i !== index) return row;
+        const updated = { ...row, ...patch };
+        if (patch.costAmountThb !== undefined && profitPercent.trim() !== '') {
+          updated.sellingAmountThb = calcSellingFromCost(patch.costAmountThb, profitPercent);
+        }
+        return updated;
+      })
+    );
   }
 
   function toggleWhtVat(index: number) {
@@ -719,18 +767,43 @@ export function SellingRateClient(props: SellingRateWorkspaceProps) {
 
         {/* Main Bordered Table: DETAIL | COST (5 cols) | REVENUE (4 cols) */}
         <div className="space-y-2">
-          <div className="flex items-center justify-between print:hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
             <p className="text-[11px] text-[var(--text-muted)]">
               คลิกป้าย <strong>WHT&amp;VAT</strong> ในแต่ละบรรทัดเพื่อเปิด/ปิดภาษีฝั่ง Revenue (WHT 3% / VAT {vatPercent}%) · พิมพ์ราคาขายในคอลัมน์ REVENUE AMOUNT ได้ทันที
             </p>
-            <button
-              type="button"
-              onClick={addExtraLine}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-subtle)] hover:bg-[var(--surface-muted)] text-xs font-semibold ui-interactive"
-            >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>เพิ่มรายการ</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <div className="inline-flex items-center gap-1.5">
+                <label
+                  htmlFor="profit-percent-input"
+                  className="text-xs font-semibold text-[var(--text-primary)] select-none"
+                >
+                  Profit
+                </label>
+                <div className="inline-flex items-center rounded-lg border border-[var(--border-default)] bg-[var(--surface-card)] focus-within:ring-2 focus-within:ring-[var(--accent)] focus-within:border-[var(--accent)]">
+                  <input
+                    id="profit-percent-input"
+                    type="text"
+                    inputMode="decimal"
+                    aria-label="Profit percentage"
+                    value={profitPercent}
+                    onChange={(e) => handleProfitPercentChange(e.target.value)}
+                    placeholder="25"
+                    className="w-12 py-1 pl-2 pr-0.5 bg-transparent text-right text-xs font-semibold text-[var(--text-primary)] tabular-nums focus-visible:outline-none"
+                  />
+                  <span className="pr-2 pl-0.5 text-xs font-semibold text-[var(--text-muted)] select-none">
+                    %
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={addExtraLine}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-subtle)] hover:bg-[var(--surface-muted)] text-xs font-semibold ui-interactive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>เพิ่มรายการ</span>
+              </button>
+            </div>
           </div>
 
           <div className="overflow-x-auto">
