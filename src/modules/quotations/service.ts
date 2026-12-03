@@ -212,7 +212,10 @@ export async function getOrInitQuotationWorkspace(user: AuthUser, shipmentId: st
           quotationNumber: qNum,
           currentVersion: 1,
           status: 'Draft',
-          customerName: shipment.customerName,
+          // ห้ามใช้ชื่อหัวข้อเปรียบเทียบภายใน ("เปรียบเทียบ ...") เป็นชื่อลูกค้าบนใบเสนอราคาที่ส่งให้ลูกค้า
+          customerName:
+            sellingMeta.customerName?.trim() ||
+            (shipment.customerName.startsWith('เปรียบเทียบ ') ? '' : shipment.customerName),
           customerContact: shipment.contactPerson,
           customerEmail: shipment.contactEmail,
           customerPhone: shipment.contactPhone,
