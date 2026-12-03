@@ -41,6 +41,7 @@ export default async function QuotationPage({
       quotation={data.quotation}
       initialDocMeta={initialDocMeta}
       versions={data.versions}
+      isPriceStale={data.isPriceStale}
       activeVersion={
         data.activeVersion
           ? {
@@ -55,7 +56,8 @@ export default async function QuotationPage({
         descriptionTh: it.descriptionTh ?? '',
         quantity: Number(it.quantity).toString(),
         chargeUnitText: it.chargeUnitText,
-        unitPrice: Number(it.unitPrice).toFixed(2),
+        // คงทศนิยมได้ถึง 4 ตำแหน่ง (LCL: ยอดรวม ÷ CBM) เพื่อไม่ให้ยอดเพี้ยนตอนบันทึกซ้ำ
+        unitPrice: Number(it.unitPrice).toFixed(4).replace(/0{1,2}$/, ''),
         isTaxable: it.isTaxable,
       }))}
     />

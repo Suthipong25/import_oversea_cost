@@ -619,12 +619,25 @@ export function ShipmentWorkspaceClient(props: WorkspaceProps) {
             aria-hidden="true"
           />
 
-          <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-muted)] font-medium">
-            <span className="w-5 h-5 rounded-full bg-[var(--surface-muted)] flex items-center justify-center text-[11px] font-bold">
-              3
+          {/* ขั้น ③ ลิงก์ได้เมื่อเลือก Agent แล้ว (หน้า ③ จะแจ้งเองถ้ายังไม่อนุมัติราคาขาย) */}
+          {props.activeComparison?.status === "Supplier_Selected" ? (
+            <Link
+              href={`/shipments/${props.shipment.id}/quotation`}
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-semibold hover:bg-[var(--surface-muted)] ui-interactive"
+            >
+              <span className="w-5 h-5 rounded-full bg-[var(--surface-muted)] flex items-center justify-center text-[11px] font-bold">
+                3
+              </span>
+              <span>Quotation PDF →</span>
+            </Link>
+          ) : (
+            <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-muted)] font-medium">
+              <span className="w-5 h-5 rounded-full bg-[var(--surface-muted)] flex items-center justify-center text-[11px] font-bold">
+                3
+              </span>
+              <span>Quotation PDF</span>
             </span>
-            <span>Quotation PDF</span>
-          </span>
+          )}
         </nav>
       </header>
 
