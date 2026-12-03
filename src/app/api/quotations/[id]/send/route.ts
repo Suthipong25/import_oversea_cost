@@ -38,6 +38,23 @@ export async function POST(
       if (err.message === 'INVALID_STATE') {
         return fail('INVALID_STATE_TRANSITION', 'ใบเสนอราคานี้ถูกส่งไปแล้ว', 409);
       }
+      if (err.message === 'SELLING_RATE_NOT_APPROVED') {
+        return fail('INVALID_STATE_TRANSITION', 'ราคาขายขั้น ② ยังไม่ได้รับการอนุมัติ', 409);
+      }
+      if (err.message === 'QUOTATION_PRICE_STALE') {
+        return fail(
+          'INVALID_STATE_TRANSITION',
+          'ราคาขายถูกอนุมัติใหม่แล้ว กรุณากด "ดึงราคาที่อนุมัติล่าสุด" ก่อนบันทึกการส่ง',
+          409
+        );
+      }
+      if (err.message === 'CUSTOMER_NAME_REQUIRED') {
+        return fail(
+          'VALIDATION_FAILED',
+          'กรุณากรอกชื่อบริษัทลูกค้า แล้วกด "บันทึก & อัปเดต PDF" ก่อนบันทึกการส่ง',
+          422
+        );
+      }
     }
     console.error('Mark quotation sent error:', err);
     return fail('INTERNAL_SERVER_ERROR', 'Failed to mark quotation sent', 500);

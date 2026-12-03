@@ -78,6 +78,7 @@ export interface QuotationWorkspaceProps {
     vatPercent: string;
   } | null;
   initialItems: QuotationEditableItem[];
+  isPriceStale: boolean;
 }
 
 function fmt(val: string | number): string {
@@ -136,6 +137,8 @@ export function QuotationClient(props: QuotationWorkspaceProps) {
   const [sentChannel, setSentChannel] = useState<'EMAIL' | 'LINE' | 'HAND_DELIVERY' | 'OTHER'>('EMAIL');
   const [sentRecipient, setSentRecipient] = useState(q?.customerEmail ?? q?.customerContact ?? '');
   const [sentNotes, setSentNotes] = useState('');
+
+  const [syncConfirm, setSyncConfirm] = useState(false);
 
   const [revOpen, setRevOpen] = useState(false);
   const [revSummary, setRevSummary] = useState('');
@@ -371,6 +374,24 @@ export function QuotationClient(props: QuotationWorkspaceProps) {
     }
   }
 
+  async function handleSyncPrice() {
+    if (!q) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/quotations/${q.id}/sync-price`, { method: 'POST' });
+      const json = (await res.json()) as { success: boolean; error?: { message?: string } };
+      if (!res.ok || !json.success) {
+        setError(json.error?.message ?? 'ดึงราคาล่าสุดไม่สำเร็จ');
+        return;
+      }
+      // โหลดหน้าใหม่ทั้งหน้า เพื่อให้ฟอร์มรับรายการและยอดชุดใหม่
+      window.location.reload();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleCreateRevision(e: React.FormEvent) {
     e.preventDefault();
     if (!q) return;
@@ -482,7 +503,9 @@ export function QuotationClient(props: QuotationWorkspaceProps) {
               <button
                 type="button"
                 onClick={() => setSendOpen(true)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] text-xs font-semibold ui-interactive"
+                disabled={props.isPriceStale}
+                title={props.isPriceStale ? 'ราคาขายถูกอนุมัติใหม่ ต้องดึงราคาล่าสุดก่อนส่ง' : undefined}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed ui-interactive"
               >
                 <Send className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>บันทึกว่าส่งลูกค้าแล้ว</span>
@@ -545,6 +568,30 @@ export function QuotationClient(props: QuotationWorkspaceProps) {
           )}
         </nav>
       </header>
+
+      {props.isPriceStale && (
+        <div
+          role="alert"
+          className="p-3.5 rounded-xl bg-[var(--status-warn-bg)] border border-[var(--status-warn-border)] text-xs font-medium text-[var(--status-warn-fg)] flex flex-wrap items-center justify-between gap-3"
+        >
+          <span>
+            ⚠ ราคาขายขั้น ② ถูกอนุมัติใหม่หลังจากใบนี้ดึงราคาไป ยอดในใบนี้ยังเป็นราคาเดิม
+            {isDraft
+              ? ' — การดึงราคาล่าสุดจะแทนที่รายการค่าบริการ ส่วนลด และ VAT ของร่างนี้'
+              : ' — หากต้องการปรับ ให้สร้าง Revision ใหม่ แล้วดึงราคาล่าสุด'}
+          </span>
+          {isDraft && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => (syncConfirm ? handleSyncPrice() : setSyncConfirm(true))}
+              className="px-3.5 py-2 rounded-xl bg-[var(--brand)] text-[var(--brand-fg)] font-semibold disabled:opacity-50 ui-interactive"
+            >
+              {busy ? 'กำลังดึงราคา...' : syncConfirm ? 'ยืนยันแทนที่รายการ' : 'ดึงราคาที่อนุมัติล่าสุด'}
+            </button>
+          )}
+        </div>
+      )}
 
       {error && (
         <div
@@ -818,8 +865,9 @@ export function QuotationClient(props: QuotationWorkspaceProps) {
                         <td className="p-1.5 align-top">
                           <input
                             type="number"
-                            step="1"
-                            min="1"
+                            // LCL คิดตาม CBM จึงต้องรับทศนิยมและค่าต่ำกว่า 1 ได้
+                            step="any"
+                            min="0"
                             aria-label={`Item quantity ${idx + 1}`}
                             value={it.quantity}
                             onChange={(e) => updateItem(idx, { quantity: e.target.value })}

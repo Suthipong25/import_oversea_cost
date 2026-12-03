@@ -20,6 +20,7 @@ import {
   computeQuotationTotals,
   type CustomerQuotationPdfPayload,
 } from '@/domain/quotations/payload';
+import { getSourceApprovedAt, isQuotationPriceStale } from '@/domain/quotations/staleness';
 import type {
   CreateRevisionInput,
   MarkQuotationSentInput,
@@ -74,6 +75,66 @@ function formatDateDdMmYyyy(date: Date): string {
 function defaultValidUntil(): string {
   const d = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
   return d.toISOString().slice(0, 10);
+}
+
+/**
+ * ดึงรายการขายที่มีราคาจากใบราคาขาย (ขั้น ②) และคำนวณยอดฝั่งลูกค้า
+ */
+async function buildLinesFromSellingRate(
+  executor: Pick<typeof db, 'select'>,
+  selling: typeof sellingRates.$inferSelect
+) {
+  const sellingLines = await executor
+    .select({
+      description: sellingRateCharges.description,
+      sellingAmountThb: sellingRateCharges.sellingAmountThb,
+      chargeUnit: sellingRateCharges.chargeUnit,
+      quantity: sellingRateCharges.quantity,
+      isVatApplicable: sellingRateCharges.isVatApplicable,
+      displayOrder: sellingRateCharges.displayOrder,
+      nameTh: chargeCatalog.nameTh,
+    })
+    .from(sellingRateCharges)
+    .leftJoin(chargeCatalog, eq(sellingRateCharges.chargeCatalogId, chargeCatalog.id))
+    .where(eq(sellingRateCharges.sellingRateId, selling.id))
+    .orderBy(asc(sellingRateCharges.displayOrder));
+
+  const quotedLines = sellingLines.filter(
+    (l) => l.sellingAmountThb !== null && Number(l.sellingAmountThb) > 0
+  );
+
+  // sellingAmountThb คือยอดรวมของรายการ (ไม่ได้คูณตามปริมาตรอีก) จึงต้องแปลงเป็นราคาต่อหน่วย
+  // = ยอดรวม / จำนวน เพื่อให้ quantity × unitPrice ได้ยอดเท่ากับราคาที่อนุมัติ (กัน LCL คิดซ้ำ ×CBM)
+  const computed = computeQuotationTotals({
+    items: quotedLines.map((l) => {
+      const qty = new Decimal(l.quantity);
+      const sell = new Decimal(l.sellingAmountThb ?? '0');
+      const unit = qty.gt(0) ? sell.dividedBy(qty) : sell;
+      return {
+        quantity: l.quantity,
+        unitPrice: unit.toDecimalPlaces(6).toFixed(6),
+        isTaxable: l.isVatApplicable,
+      };
+    }),
+    discountAmount: selling.discountAmount,
+    vatPercent: selling.vatPercent,
+  });
+
+  const itemValues = (quotationVersionId: string) =>
+    quotedLines.map((l, idx) => ({
+      quotationVersionId,
+      itemOrder: idx + 1,
+      descriptionEn: l.description,
+      descriptionTh: l.nameTh ?? null,
+      quantity: computed.computedItems[idx]!.quantity,
+      chargeUnitText: l.chargeUnit.replace(/_/g, ' '),
+      unitPrice: computed.computedItems[idx]!.unitPrice,
+      totalAmount: computed.computedItems[idx]!.totalAmount,
+      currency: 'THB',
+      isTaxable: l.isVatApplicable,
+    }));
+
+  return { quotedLines, computed, itemValues };
 }
 
 /**
@@ -137,6 +198,7 @@ export async function getOrInitQuotationWorkspace(user: AuthUser, shipmentId: st
       versions: [],
       activeVersion: null,
       items: [],
+      isPriceStale: false,
     };
   }
 
@@ -149,44 +211,10 @@ export async function getOrInitQuotationWorkspace(user: AuthUser, shipmentId: st
 
   // Auto-initialize Draft Quotation v1 strictly from the Approved Selling Rate's customer-safe selling prices
   if (!quotation && hasPermission(user.role, 'quotations:manage')) {
-    const sellingLines = await db
-      .select({
-        description: sellingRateCharges.description,
-        sellingAmountThb: sellingRateCharges.sellingAmountThb,
-        chargeUnit: sellingRateCharges.chargeUnit,
-        quantity: sellingRateCharges.quantity,
-        isVatApplicable: sellingRateCharges.isVatApplicable,
-        displayOrder: sellingRateCharges.displayOrder,
-        nameTh: chargeCatalog.nameTh,
-      })
-      .from(sellingRateCharges)
-      .leftJoin(chargeCatalog, eq(sellingRateCharges.chargeCatalogId, chargeCatalog.id))
-      .where(eq(sellingRateCharges.sellingRateId, activeSelling.id))
-      .orderBy(asc(sellingRateCharges.displayOrder));
-
-    const quotedLines = sellingLines.filter(
-      (l) => l.sellingAmountThb !== null && Number(l.sellingAmountThb) > 0
-    );
-
     const containerSummary =
       containers.map((c) => `${c.quantity}×${c.containerType}`).join(' + ') || '1×40DV';
 
-    // sellingAmountThb คือยอดรวมของรายการ (ไม่ได้คูณตามปริมาตรอีก) จึงต้องแปลงเป็นราคาต่อหน่วย
-    // = ยอดรวม / จำนวน เพื่อให้ quantity × unitPrice ได้ยอดเท่ากับราคาที่อนุมัติ (กัน LCL คิดซ้ำ ×CBM)
-    const computed = computeQuotationTotals({
-      items: quotedLines.map((l) => {
-        const qty = new Decimal(l.quantity);
-        const sell = new Decimal(l.sellingAmountThb ?? '0');
-        const unit = qty.gt(0) ? sell.dividedBy(qty) : sell;
-        return {
-          quantity: l.quantity,
-          unitPrice: unit.toDecimalPlaces(6).toFixed(6),
-          isTaxable: l.isVatApplicable,
-        };
-      }),
-      discountAmount: activeSelling.discountAmount,
-      vatPercent: activeSelling.vatPercent,
-    });
+    const { quotedLines, computed, itemValues } = await buildLinesFromSellingRate(db, activeSelling);
 
     const isLcl = containers.some((c) => c.containerType.toUpperCase() === 'LCL');
     const sellingMeta = (activeSelling.documentMeta ?? {}) as Record<string, string | undefined>;
@@ -247,7 +275,11 @@ export async function getOrInitQuotationWorkspace(user: AuthUser, shipmentId: st
           vatAmount: computed.vatAmount,
           grandTotal: computed.grandTotal,
           currency: 'THB',
-          snapshotPayload: { initializedFromApprovedSellingRate: true, version: 1 },
+          snapshotPayload: {
+            initializedFromApprovedSellingRate: true,
+            version: 1,
+            sourceApprovedAt: activeSelling.approvedAt?.toISOString(),
+          },
           createdBy: user.id,
         })
         .returning();
@@ -255,20 +287,7 @@ export async function getOrInitQuotationWorkspace(user: AuthUser, shipmentId: st
       if (!ver) throw new Error('Failed to create quotation version');
 
       if (quotedLines.length > 0) {
-        await tx.insert(quotationItems).values(
-          quotedLines.map((l, idx) => ({
-            quotationVersionId: ver.id,
-            itemOrder: idx + 1,
-            descriptionEn: l.description,
-            descriptionTh: l.nameTh ?? null,
-            quantity: computed.computedItems[idx]!.quantity,
-            chargeUnitText: l.chargeUnit.replace(/_/g, ' '),
-            unitPrice: computed.computedItems[idx]!.unitPrice,
-            totalAmount: computed.computedItems[idx]!.totalAmount,
-            currency: 'THB',
-            isTaxable: l.isVatApplicable,
-          }))
-        );
+        await tx.insert(quotationItems).values(itemValues(ver.id));
       }
 
       await writeAuditLog(tx, {
@@ -298,6 +317,7 @@ export async function getOrInitQuotationWorkspace(user: AuthUser, shipmentId: st
       versions: [],
       activeVersion: null,
       items: [],
+      isPriceStale: false,
     };
   }
 
@@ -327,6 +347,13 @@ export async function getOrInitQuotationWorkspace(user: AuthUser, shipmentId: st
     versions,
     activeVersion,
     items,
+    isPriceStale: activeVersion
+      ? isQuotationPriceStale({
+          approvedAt: activeSelling.approvedAt,
+          snapshotPayload: activeVersion.snapshotPayload,
+          quotationCreatedAt: quotation.createdAt,
+        })
+      : false,
   };
 }
 
@@ -413,7 +440,11 @@ export async function updateQuotationDraft(
         vatPercent: computed.vatPercent,
         vatAmount: computed.vatAmount,
         grandTotal: computed.grandTotal,
-        snapshotPayload: { updatedAt: new Date().toISOString(), version: currentVer.versionNumber },
+        snapshotPayload: {
+          updatedAt: new Date().toISOString(),
+          version: currentVer.versionNumber,
+          sourceApprovedAt: getSourceApprovedAt(currentVer.snapshotPayload),
+        },
       })
       .where(eq(quotationVersions.id, currentVer.id));
 
@@ -452,6 +483,109 @@ export async function updateQuotationDraft(
   });
 }
 
+async function lockApprovedSellingRate(
+  tx: Parameters<Parameters<typeof withUserContext>[1]>[0],
+  shipmentId: string
+) {
+  const [rate] = await tx
+    .select()
+    .from(sellingRates)
+    .where(and(eq(sellingRates.shipmentId, shipmentId), eq(sellingRates.isActive, true)))
+    .limit(1)
+    .for('update');
+  if (!rate || rate.status !== 'Approved') throw new Error('SELLING_RATE_NOT_APPROVED');
+  return rate;
+}
+
+/**
+ * ดึงราคาที่อนุมัติล่าสุดจากขั้น ② มาแทนรายการ ส่วนลด และ VAT ของร่างปัจจุบัน
+ * (ข้อมูลหัวใบที่ผู้ใช้กรอกไว้ เช่น ชื่อลูกค้าและเงื่อนไข ไม่ถูกแตะ)
+ */
+export async function syncQuotationWithApprovedRate(user: AuthUser, quotationId: string) {
+  if (!hasPermission(user.role, 'quotations:manage')) {
+    throw new Error('FORBIDDEN');
+  }
+
+  const [quotation] = await db
+    .select()
+    .from(quotations)
+    .where(eq(quotations.id, quotationId))
+    .limit(1);
+
+  if (!quotation) throw new Error('NOT_FOUND');
+  if (!canViewAllShipments(user.role) && quotation.assignedSalesRepId !== user.id) {
+    throw new Error('FORBIDDEN');
+  }
+  if (quotation.status !== 'Draft') {
+    throw new Error('QUOTATION_IMMUTABLE');
+  }
+
+  return withUserContext(user, async (tx) => {
+    const rate = await lockApprovedSellingRate(tx, quotation.shipmentId);
+    const [currentVer] = await tx
+      .select()
+      .from(quotationVersions)
+      .where(
+        and(
+          eq(quotationVersions.quotationId, quotation.id),
+          eq(quotationVersions.versionNumber, quotation.currentVersion)
+        )
+      )
+      .limit(1);
+    if (!currentVer) throw new Error('NOT_FOUND');
+    if (currentVer.status !== 'Draft') throw new Error('QUOTATION_IMMUTABLE');
+
+    const { quotedLines, computed, itemValues } = await buildLinesFromSellingRate(tx, rate);
+    if (quotedLines.length === 0) throw new Error('EMPTY_SELLING_PRICE');
+
+    await tx
+      .update(quotationVersions)
+      .set({
+        subtotal: computed.subtotal,
+        discountAmount: computed.discountAmount,
+        vatPercent: computed.vatPercent,
+        vatAmount: computed.vatAmount,
+        grandTotal: computed.grandTotal,
+        snapshotPayload: {
+          syncedAt: new Date().toISOString(),
+          version: currentVer.versionNumber,
+          sourceApprovedAt: rate.approvedAt?.toISOString(),
+        },
+      })
+      .where(eq(quotationVersions.id, currentVer.id));
+
+    await tx.delete(quotationItems).where(eq(quotationItems.quotationVersionId, currentVer.id));
+    await tx.insert(quotationItems).values(itemValues(currentVer.id));
+
+    await tx
+      .update(quotations)
+      .set({
+        sellingRateId: rate.id,
+        documentMeta: {
+          ...((quotation.documentMeta ?? {}) as Record<string, string>),
+          approvedDateText: formatDateDdMmYyyy(rate.approvedAt ?? new Date()),
+        },
+        updatedAt: new Date(),
+      })
+      .where(eq(quotations.id, quotation.id));
+
+    await writeAuditLog(tx, {
+      entityType: 'shipment',
+      entityId: quotation.shipmentId,
+      action: 'SYNC_QUOTATION_PRICE',
+      actorId: user.id,
+      previousState: { grandTotal: currentVer.grandTotal },
+      newState: {
+        quotationNumber: quotation.quotationNumber,
+        version: currentVer.versionNumber,
+        grandTotal: computed.grandTotal,
+      },
+    });
+
+    return { synced: true, grandTotal: computed.grandTotal };
+  });
+}
+
 /**
  * บันทึกว่าส่งใบเสนอราคาให้ลูกค้าแล้ว (Mark Quotation Sent):
  * - เปลี่ยนสถานะของใบเสนอราคาและเวอร์ชันปัจจุบันเป็น `Sent`
@@ -480,8 +614,34 @@ export async function markQuotationSent(
   if (quotation.status !== 'Draft' && quotation.status !== 'Approved') {
     throw new Error('INVALID_STATE');
   }
+  if (quotation.customerName.trim().length < 2) {
+    throw new Error('CUSTOMER_NAME_REQUIRED');
+  }
 
   return withUserContext(user, async (tx) => {
+    // ห้ามส่งถ้าราคาขายขั้น ② ยังไม่อนุมัติ หรือใบนี้ยังเป็นราคาก่อนการอนุมัติล่าสุด
+    const approvedRate = await lockApprovedSellingRate(tx, quotation.shipmentId);
+    const [currentVer] = await tx
+      .select({ snapshotPayload: quotationVersions.snapshotPayload })
+      .from(quotationVersions)
+      .where(
+        and(
+          eq(quotationVersions.quotationId, quotation.id),
+          eq(quotationVersions.versionNumber, quotation.currentVersion)
+        )
+      )
+      .limit(1);
+    if (!currentVer) throw new Error('NOT_FOUND');
+    if (
+      isQuotationPriceStale({
+        approvedAt: approvedRate.approvedAt,
+        snapshotPayload: currentVer.snapshotPayload,
+        quotationCreatedAt: quotation.createdAt,
+      })
+    ) {
+      throw new Error('QUOTATION_PRICE_STALE');
+    }
+
     const now = new Date();
     await tx
       .update(quotations)
@@ -589,7 +749,11 @@ export async function createQuotationRevision(
         vatAmount: prevVer.vatAmount,
         grandTotal: prevVer.grandTotal,
         currency: prevVer.currency,
-        snapshotPayload: { revisedFromVersion: prevVer.versionNumber, changeSummary: input.changeSummary },
+        snapshotPayload: {
+          revisedFromVersion: prevVer.versionNumber,
+          changeSummary: input.changeSummary,
+          sourceApprovedAt: getSourceApprovedAt(prevVer.snapshotPayload),
+        },
         changeSummary: input.changeSummary,
         createdBy: user.id,
       })
