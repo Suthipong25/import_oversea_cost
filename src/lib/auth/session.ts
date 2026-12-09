@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { createHash, randomBytes } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { eq, and, gt, asc } from 'drizzle-orm';
@@ -95,7 +96,7 @@ async function getDefaultInternalUser(): Promise<AuthUser | null> {
  * - `REQUIRE_AUTH="true"`: บังคับ Login — หากไม่มี Cookie หรือหมดอายุจะคืน null
  * - ค่าเริ่มต้น (ไม่ใช่ `"true"`): โหมดใช้งานภายในบริษัท — ใช้บัญชี admin@perkin.co.th ให้อัตโนมัติ
  */
-export async function getCurrentUser(): Promise<AuthUser | null> {
+export const getCurrentUser = cache(async (): Promise<AuthUser | null> => {
   const cookieStore = await cookies();
   const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
 
@@ -131,4 +132,4 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
   }
 
   return null;
-}
+});

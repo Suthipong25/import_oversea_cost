@@ -205,3 +205,56 @@ export function isLocalCharge(rawChargeName: string, category?: string | null): 
     rawChargeName
   );
 }
+
+/** แปลงหน่วยคิดเงินของรายการ: ตามปริมาตร, ต่อเอกสาร, หรือไม่ชัดเจน (เช่น PER_SHIPMENT ซึ่งเป็นค่าเริ่มต้น) */
+function chargeUnitKind(chargeUnit: string | null | undefined): 'volume' | 'document' | 'unknown' {
+  const unit = (chargeUnit ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^PER/, '');
+  if (/^(CBM|M3|WM|RT|REVENUETON)$/.test(unit)) return 'volume';
+  if (/^(H?BL|HAWB|SET)$/.test(unit)) return 'document';
+  return 'unknown';
+}
+
+/**
+ * ค่าใช้จ่ายที่คิดต่อใบ B/L หรือต่องาน (ไม่แปรตามปริมาตร) ใช้กับงาน LCL เท่านั้น
+ * ลำดับการตัดสิน: หน่วยคิดเงินที่อ่านได้ → หน่วยที่ระบุในชื่อ → ประเภทค่าใช้จ่ายจากชื่อ
+ */
+export function isPerShipmentCharge(rawChargeName: string, chargeUnit?: string | null): boolean {
+  const kind = chargeUnitKind(chargeUnit);
+  if (kind === 'volume') return false;
+  if (kind === 'document') return true;
+
+  if (/\bcbms?\b|\bm3\b|\bcu\.?\s*m\b|\br\s*\/\s*t\b|\bw\s*\/\s*m\b|\brt\b|คิว/i.test(rawChargeName)) return false;
+  // ค่าระวางเรือแปรตามปริมาตร แม้ชื่อมีคำว่า Transport / ขนส่ง
+  // "sea port" คือสถานที่ ไม่ได้แปลว่าเป็นค่าระวางเรือ
+  const isSeaFreight = /\b(?:ocean|sea(?!\s*-?\s*port))\b|\bo\/f\b|ระวาง|ทางเรือ|ทางทะเล/i.test(rawChargeName);
+  if (isSeaFreight && /transport|ขนส่ง/i.test(rawChargeName) && !/\bb\/?l\b/i.test(rawChargeName)) {
+    return false;
+  }
+  if (
+    /\b(?:h?bl|b\/l|bill\s+of\s+lading|hawb)\b|(?:per|\/)\s*(?:shipment|set)\b|trucking|truck\s+cost|transport|clearance|clearange|customs|\bdoc(?:ument(?:ation)?)?\.?\s*fee|\bd\/o\b|delivery\s+order|พิธีการ|ชิปปิ้ง|ขนส่ง|หัวลาก|รถบรรทุก|เอกสาร|ใบตราส่ง/i.test(
+      rawChargeName
+    )
+  ) {
+    return true;
+  }
+  if (/^\s*ค่าบริการ\s*$/.test(rawChargeName)) return true;
+  // "Terminal / Port / CFS Service Charge" เป็นค่าหน้าท่าที่คิดตามปริมาตร
+  return (
+    /service\s+(?:charge|fee)/i.test(rawChargeName) &&
+    !isSeaFreight &&
+    !/\b(?:terminal|port|cfs|thc|warehouse|freight(?!\s+forward))\b/i.test(rawChargeName)
+  );
+}
+
+/** รายการที่ต้องคงราคาเดิม ไม่คูณตามตัวคูณจำนวน/ปริมาตร */
+export function isVolumeFixedCharge(
+  rawChargeName: string,
+  category: string | null | undefined,
+  isLcl: boolean,
+  chargeUnit?: string | null
+): boolean {
+  return (
+    isDestinationCharge(rawChargeName, category) ||
+    (isLcl && isPerShipmentCharge(rawChargeName, chargeUnit))
+  );
+}

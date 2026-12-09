@@ -1,5 +1,4 @@
-import { and, asc, desc, eq, like, sql } from 'drizzle-orm';
-import Decimal from 'decimal.js';
+import { and, asc, desc, eq, like, ne, sql } from 'drizzle-orm';
 import { db, withUserContext } from '@/lib/db';
 import {
   chargeCatalog,
@@ -18,9 +17,15 @@ import type { AuthUser } from '@/lib/auth/session';
 import {
   assertNoConfidentialFields,
   computeQuotationTotals,
+  deriveUnitAndQuantityFromSellingTotal,
   type CustomerQuotationPdfPayload,
 } from '@/domain/quotations/payload';
 import { getSourceApprovedAt, isQuotationPriceStale } from '@/domain/quotations/staleness';
+import {
+  getFrozenHeader,
+  pickQuotationHeader,
+  resolveQuotationHeader,
+} from '@/domain/quotations/header';
 import type {
   CreateRevisionInput,
   MarkQuotationSentInput,
@@ -104,15 +109,13 @@ async function buildLinesFromSellingRate(
   );
 
   // sellingAmountThb คือยอดรวมของรายการ (ไม่ได้คูณตามปริมาตรอีก) จึงต้องแปลงเป็นราคาต่อหน่วย
-  // = ยอดรวม / จำนวน เพื่อให้ quantity × unitPrice ได้ยอดเท่ากับราคาที่อนุมัติ (กัน LCL คิดซ้ำ ×CBM)
+  // = ยอดรวม / จำนวน โดยให้ quantity × unitPrice 4 ตำแหน่งตรงกับยอดที่อนุมัติเสมอ
   const computed = computeQuotationTotals({
     items: quotedLines.map((l) => {
-      const qty = new Decimal(l.quantity);
-      const sell = new Decimal(l.sellingAmountThb ?? '0');
-      const unit = qty.gt(0) ? sell.dividedBy(qty) : sell;
+      const derived = deriveUnitAndQuantityFromSellingTotal(l.sellingAmountThb ?? '0', l.quantity);
       return {
-        quantity: l.quantity,
-        unitPrice: unit.toDecimalPlaces(6).toFixed(6),
+        quantity: derived.quantity,
+        unitPrice: derived.unitPrice,
         isTaxable: l.isVatApplicable,
       };
     }),
@@ -189,7 +192,20 @@ export async function getOrInitQuotationWorkspace(user: AuthUser, shipmentId: st
   const activeSelling = activeSellingRows[0] ?? null;
 
   if (!activeSelling || activeSelling.status !== 'Approved') {
+    // ใบที่เคยส่งแล้วต้องยังเปิดดูได้ แม้ราคาขายถูกยกเลิกหรือรออนุมัติใหม่
+    const lockedVersions = await db
+      .select({
+        quotationId: quotations.id,
+        quotationNumber: quotations.quotationNumber,
+        versionNumber: quotationVersions.versionNumber,
+        status: quotationVersions.status,
+      })
+      .from(quotationVersions)
+      .innerJoin(quotations, eq(quotationVersions.quotationId, quotations.id))
+      .where(and(eq(quotations.shipmentId, shipmentId), ne(quotationVersions.status, 'Draft')))
+      .orderBy(desc(quotationVersions.versionNumber));
     return {
+      lockedVersions,
       shipment,
       containers,
       sellingRateApproved: false,
@@ -229,6 +245,16 @@ export async function getOrInitQuotationWorkspace(user: AuthUser, shipmentId: st
     };
 
     quotation = await withUserContext(user, async (tx) => {
+      // ล็อกต่อ shipment แล้วเช็คซ้ำ: เปิดหน้าพร้อมกันหลายแท็บต้องได้ใบเดียว
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`quotation-init:${shipmentId}`}))`);
+      const [existing] = await tx
+        .select()
+        .from(quotations)
+        .where(eq(quotations.shipmentId, shipmentId))
+        .orderBy(desc(quotations.createdAt))
+        .limit(1);
+      if (existing) return existing;
+
       const qNum = await generateQuotationNumberInTx(tx);
       const validUntil = defaultValidUntil();
 
@@ -318,6 +344,7 @@ export async function getOrInitQuotationWorkspace(user: AuthUser, shipmentId: st
       activeVersion: null,
       items: [],
       isPriceStale: false,
+      lockedVersions: [],
     };
   }
 
@@ -347,6 +374,7 @@ export async function getOrInitQuotationWorkspace(user: AuthUser, shipmentId: st
     versions,
     activeVersion,
     items,
+    lockedVersions: [],
     isPriceStale: activeVersion
       ? isQuotationPriceStale({
           approvedAt: activeSelling.approvedAt,
@@ -387,19 +415,6 @@ export async function updateQuotationDraft(
     throw new Error('QUOTATION_IMMUTABLE');
   }
 
-  const [currentVer] = await db
-    .select()
-    .from(quotationVersions)
-    .where(
-      and(
-        eq(quotationVersions.quotationId, quotation.id),
-        eq(quotationVersions.versionNumber, quotation.currentVersion)
-      )
-    )
-    .limit(1);
-
-  if (!currentVer) throw new Error('NOT_FOUND');
-
   const computed = computeQuotationTotals({
     items: input.items.map((it) => ({
       quantity: it.quantity,
@@ -411,6 +426,23 @@ export async function updateQuotationDraft(
   });
 
   return withUserContext(user, async (tx) => {
+    // เช็คสถานะซ้ำหลังล็อก: ถ้าถูกส่งหรือออก Revision ระหว่างนี้ ห้ามเขียนทับ
+    const locked = await lockQuotation(tx, quotation.id);
+    if (locked.status !== 'Draft' || locked.currentVersion !== quotation.currentVersion) {
+      throw new Error('QUOTATION_IMMUTABLE');
+    }
+    const [currentVer] = await tx
+      .select()
+      .from(quotationVersions)
+      .where(
+        and(
+          eq(quotationVersions.quotationId, quotation.id),
+          eq(quotationVersions.versionNumber, locked.currentVersion)
+        )
+      )
+      .limit(1);
+    if (!currentVer) throw new Error('NOT_FOUND');
+
     await tx
       .update(quotations)
       .set({
@@ -483,6 +515,21 @@ export async function updateQuotationDraft(
   });
 }
 
+/** ล็อกแถวใบเสนอราคาภายใน Transaction เพื่อให้ บันทึก/ส่ง/ออก Revision/ดึงราคา ไม่เขียนทับกัน */
+async function lockQuotation(
+  tx: Parameters<Parameters<typeof withUserContext>[1]>[0],
+  quotationId: string
+) {
+  const [row] = await tx
+    .select()
+    .from(quotations)
+    .where(eq(quotations.id, quotationId))
+    .limit(1)
+    .for('update');
+  if (!row) throw new Error('NOT_FOUND');
+  return row;
+}
+
 async function lockApprovedSellingRate(
   tx: Parameters<Parameters<typeof withUserContext>[1]>[0],
   shipmentId: string
@@ -522,6 +569,10 @@ export async function syncQuotationWithApprovedRate(user: AuthUser, quotationId:
 
   return withUserContext(user, async (tx) => {
     const rate = await lockApprovedSellingRate(tx, quotation.shipmentId);
+    const locked = await lockQuotation(tx, quotation.id);
+    if (locked.status !== 'Draft' || locked.currentVersion !== quotation.currentVersion) {
+      throw new Error('QUOTATION_IMMUTABLE');
+    }
     const [currentVer] = await tx
       .select()
       .from(quotationVersions)
@@ -562,7 +613,7 @@ export async function syncQuotationWithApprovedRate(user: AuthUser, quotationId:
       .set({
         sellingRateId: rate.id,
         documentMeta: {
-          ...((quotation.documentMeta ?? {}) as Record<string, string>),
+          ...((locked.documentMeta ?? {}) as Record<string, string>),
           approvedDateText: formatDateDdMmYyyy(rate.approvedAt ?? new Date()),
         },
         updatedAt: new Date(),
@@ -621,6 +672,16 @@ export async function markQuotationSent(
   return withUserContext(user, async (tx) => {
     // ห้ามส่งถ้าราคาขายขั้น ② ยังไม่อนุมัติ หรือใบนี้ยังเป็นราคาก่อนการอนุมัติล่าสุด
     const approvedRate = await lockApprovedSellingRate(tx, quotation.shipmentId);
+    // อ่านหัวใบซ้ำแบบล็อกแถว เพื่อเก็บสำเนาที่ตรงกับตอนส่งจริงและกันการกดส่งซ้อน
+    const locked = await lockQuotation(tx, quotation.id);
+    if (
+      (locked.status !== 'Draft' && locked.status !== 'Approved') ||
+      locked.currentVersion !== quotation.currentVersion
+    ) {
+      throw new Error('INVALID_STATE');
+    }
+    if (locked.customerName.trim().length < 2) throw new Error('CUSTOMER_NAME_REQUIRED');
+
     const [currentVer] = await tx
       .select({ snapshotPayload: quotationVersions.snapshotPayload })
       .from(quotationVersions)
@@ -657,7 +718,13 @@ export async function markQuotationSent(
 
     await tx
       .update(quotationVersions)
-      .set({ status: 'Sent' })
+      .set({
+        status: 'Sent',
+        snapshotPayload: {
+          ...(currentVer.snapshotPayload as Record<string, unknown>),
+          header: pickQuotationHeader(locked),
+        },
+      })
       .where(
         and(
           eq(quotationVersions.quotationId, quotation.id),
@@ -709,32 +776,42 @@ export async function createQuotationRevision(
     throw new Error('FORBIDDEN');
   }
 
-  const [prevVer] = await db
-    .select()
-    .from(quotationVersions)
-    .where(
-      and(
-        eq(quotationVersions.quotationId, quotation.id),
-        eq(quotationVersions.versionNumber, quotation.currentVersion)
-      )
-    )
-    .limit(1);
-
-  if (!prevVer) throw new Error('NOT_FOUND');
-
-  const prevItems = await db
-    .select()
-    .from(quotationItems)
-    .where(eq(quotationItems.quotationVersionId, prevVer.id))
-    .orderBy(asc(quotationItems.itemOrder));
-
-  const nextVersionNumber = quotation.currentVersion + 1;
-
   return withUserContext(user, async (tx) => {
+    const locked = await lockQuotation(tx, quotation.id);
+    // มีคนออก Revision ไปก่อนแล้ว: ไม่สร้างซ้อน
+    if (locked.currentVersion !== quotation.currentVersion) throw new Error('INVALID_STATE');
+
+    const [prevVer] = await tx
+      .select()
+      .from(quotationVersions)
+      .where(
+        and(
+          eq(quotationVersions.quotationId, quotation.id),
+          eq(quotationVersions.versionNumber, locked.currentVersion)
+        )
+      )
+      .limit(1);
+    if (!prevVer) throw new Error('NOT_FOUND');
+
+    const prevItems = await tx
+      .select()
+      .from(quotationItems)
+      .where(eq(quotationItems.quotationVersionId, prevVer.id))
+      .orderBy(asc(quotationItems.itemOrder));
+
+    const nextVersionNumber = locked.currentVersion + 1;
+
     // Mark previous version Superseded (immutable history preserved)
     await tx
       .update(quotationVersions)
-      .set({ status: 'Superseded' })
+      .set({
+        status: 'Superseded',
+        snapshotPayload: {
+          ...(prevVer.snapshotPayload as Record<string, unknown>),
+          // ใบเก่าที่ส่งก่อนมีสำเนาหัวใบ: หัวใบปัจจุบันยังตรงกับที่ส่ง จนกว่าจะแก้ร่างใหม่
+          header: getFrozenHeader(prevVer.snapshotPayload) ?? pickQuotationHeader(locked),
+        },
+      })
       .where(eq(quotationVersions.id, prevVer.id));
 
     const [newVer] = await tx
@@ -885,34 +962,35 @@ export async function getCustomerQuotationPdfPayload(
     .where(eq(quotationItems.quotationVersionId, ver.id))
     .orderBy(asc(quotationItems.itemOrder));
 
-  const docMeta = (q.documentMeta ?? {}) as Record<string, string | undefined>;
+  const h = resolveQuotationHeader(q, ver);
+  const docMeta = (h.documentMeta ?? {}) as Record<string, string | undefined>;
 
   const payload: CustomerQuotationPdfPayload = {
     quotationNumber: q.quotationNumber,
     versionNumber: ver.versionNumber,
     issueDate: q.createdAt.toISOString().slice(0, 10),
-    validUntil: q.validUntil,
+    validUntil: h.validUntil,
     salesRepName: q.salesRepName,
-    customerName: q.customerName,
-    customerContact: q.customerContact,
-    customerEmail: q.customerEmail,
-    customerPhone: q.customerPhone,
-    customerAddress: q.customerAddress,
-    polPortCode: q.polPortCode,
-    podPortCode: q.podPortCode,
-    containerSummary: q.containerSummary,
-    commodityDescription: q.commodityDescription,
-    volumeText: docMeta.volumeText || q.containerSummary,
+    customerName: h.customerName,
+    customerContact: h.customerContact,
+    customerEmail: h.customerEmail,
+    customerPhone: h.customerPhone,
+    customerAddress: h.customerAddress,
+    polPortCode: h.polPortCode,
+    podPortCode: h.podPortCode,
+    containerSummary: h.containerSummary,
+    commodityDescription: h.commodityDescription,
+    volumeText: docMeta.volumeText || h.containerSummary,
     modeText: docMeta.modeText || 'Sea (FCL)',
     termText: docMeta.termText || 'FOB',
     cutOffEtdText: docMeta.cutOffEtdText || null,
     approvedDateText: docMeta.approvedDateText || formatDateDdMmYyyy(q.createdAt),
-    transitTimeText: q.transitTimeText,
-    freeTimeText: q.freeTimeText,
-    serviceType: q.serviceType,
-    paymentTerms: q.paymentTerms,
-    termsAndConditions: q.termsAndConditions,
-    remarks: q.remarks,
+    transitTimeText: h.transitTimeText,
+    freeTimeText: h.freeTimeText,
+    serviceType: h.serviceType,
+    paymentTerms: h.paymentTerms,
+    termsAndConditions: h.termsAndConditions,
+    remarks: h.remarks,
     currency: ver.currency,
     subtotal: ver.subtotal,
     discountAmount: ver.discountAmount,

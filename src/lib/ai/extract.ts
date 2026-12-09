@@ -72,6 +72,39 @@ function resolveAiModels() {
   return [];
 }
 
+/** หน่วยที่ระบุชัดหลัง "per", "each", "/" หรือ "ต่อ" */
+const RATE_PREFIX = String.raw`(?:\b(?:per|each)\s+|\/\s*|ต่อ\s*)(?:1\s*)?`;
+const rateUnit = (units: string) => new RegExp(`${RATE_PREFIX}(?:${units})`, 'i');
+
+const CBM_UNITS = String.raw`(?:cbms?|m3|cu\.?\s*ms?|cubic\s*met(?:er|re)s?)(?![a-z0-9])|คิว(?!รถ|อาร์)`;
+const WM_UNITS = String.raw`(?:w\s*[\/\\]\s*m|wlm|weight\s*[\/\\]\s*measure)(?![a-z0-9])`;
+const RT_UNITS = String.raw`(?:r\s*[\/\\]\s*t|rt|revenue\s*ton)(?![a-z0-9])`;
+
+/**
+ * หาหน่วยคิดเงินจากบรรทัดในใบราคา
+ * หน่วยตามปริมาตรที่ระบุหลัง per / ต่อ มาก่อน; ถ้าระบุหน่วยอื่นชัดเจน (ตู้, B/L, ต่องาน)
+ * การพูดถึง CBM เฉยๆ ในบรรทัด เช่น "per shipment (5 CBM)" จะไม่เปลี่ยนหน่วย
+ */
+function detectChargeUnit(line: string, label: string): string {
+  const perCbm = rateUnit(CBM_UNITS).test(line);
+  const perWm = rateUnit(WM_UNITS).test(line);
+  const perRt = rateUnit(RT_UNITS).test(line);
+
+  if (!perCbm && !perWm && !perRt) {
+    if (rateUnit(String.raw`(?:cntr|container)(?![a-z])|ตู้`).test(line)) return 'PER_CONTAINER';
+    if (rateUnit(String.raw`(?:h?\s*b\s*\/\s*l|h?bl|hawb|bill(?:\s+of\s+lading)?)(?![a-z])|ใบตราส่ง`).test(line)) {
+      return 'PER_HBL';
+    }
+    if (rateUnit(String.raw`(?:shipments?|shpts?|sets?|jobs?)(?![a-z])|งาน|ชิปเมน[ตท]`).test(line)) return 'PER_SET';
+  }
+
+  if (perCbm || /\b(?:cbms?|m3)\b|\d\s*คิว(?!รถ|อาร์)|คิวละ/i.test(line)) return 'PER_CBM';
+  if (perWm || /\b(?:w\s*[\/\\]\s*m|wlm)\b/i.test(line)) return 'PER_WM';
+  if (perRt || /\b(?:r\s*[\/\\]\s*t|rt)\b/i.test(line)) return 'PER_RT';
+  if (/\bport\s*charges?\b/i.test(label)) return 'PER_RT';
+  return 'PER_SHIPMENT';
+}
+
 /**
  * Deterministic line-by-line parser used when no LLM API key is configured yet.
  * Never fabricates numbers; extracts explicitly stated THB/USD/WHT values verbatim.
@@ -179,20 +212,8 @@ export function parseTextDeterministically(
 
     if (amountUsd === null && amountThb === null) continue;
 
-    // Identify pricing unit: PER_CBM, PER_WM, PER_RT, PER_CONTAINER, PER_HBL, PER_SHIPMENT
-    const isPerCbm = /(?:per|\/)\s*(?:cbm|m3|คิว|cubic\s*meter)\b|\b(?:cbm|m3|คิว)\b/i.test(line);
-    const isPerWm = /(?:per|\/)\s*(?:w\s*[\/\\]\s*m|wlm|weight\s*[\/\\]\s*measure)\b|\b(?:w\s*[\/\\]\s*m|wlm)\b/i.test(line);
-    const isPerRt = /(?:per|\/)\s*(?:r\s*[\/\\]\s*t|rt|revenue\s*ton)\b|\b(?:r\s*[\/\\]\s*t|rt)\b/i.test(line);
-    const isPerCntr = /(?:per|\/)\s*(?:cntr|container|ตู้)\b/i.test(line);
-    const isPerBl = /(?:per|\/)\s*(?:hbl|bl)\b/i.test(line);
-
-    let chargeUnit = 'PER_SHIPMENT';
-    if (isPerCbm) chargeUnit = 'PER_CBM';
-    else if (isPerWm) chargeUnit = 'PER_WM';
-    else if (isPerRt) chargeUnit = 'PER_RT';
-    else if (isPerCntr) chargeUnit = 'PER_CONTAINER';
-    else if (isPerBl) chargeUnit = 'PER_HBL';
-    else if (/\bport\s*charges?\b/i.test(label)) chargeUnit = 'PER_RT';
+    // Identify pricing unit: PER_CBM, PER_WM, PER_RT, PER_CONTAINER, PER_HBL, PER_SET, PER_SHIPMENT
+    const chargeUnit = detectChargeUnit(line, label);
 
     const isDest = isDestinationCharge(label);
     const shouldMultiply = effectiveVolume > 1 && !isDest;

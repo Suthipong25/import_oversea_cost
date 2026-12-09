@@ -101,7 +101,10 @@ function getStorageRoot(): string {
 }
 
 function getSigningSecret(): string {
-  return process.env.APP_SECRET ?? 'perkin-freightrate-dev-fallback-secret';
+  // ห้ามมีค่าสำรองในโค้ด: คนที่เห็นโค้ดจะปลอมลิงก์เอกสารได้
+  const secret = process.env.APP_SECRET;
+  if (!secret) throw new Error('APP_SECRET is not set');
+  return secret;
 }
 
 /**

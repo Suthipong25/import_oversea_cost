@@ -7,6 +7,7 @@ import {
   costComparisons,
   rateCharges,
   rateRecords,
+  sellingRates,
   shipments,
 } from '@/lib/db/schema';
 import { writeAuditLog } from '@/lib/audit/logger';
@@ -14,6 +15,7 @@ import { canViewAllShipments, hasPermission } from '@/lib/auth/rbac';
 import type { AuthUser } from '@/lib/auth/session';
 import { sumRateCharges } from '@/lib/ai/normalize';
 import { convertUsdToThb, evaluateAgentScope } from '@/domain/comparison/scope';
+import { invalidateVerifiedRateAndCascade } from '@/modules/rates/service';
 import type {
   ApplyExplicitFxInput,
   MapUnmappedChargeInput,
@@ -74,6 +76,21 @@ export async function selectWinningAgentForShipment(
     .where(inArray(rateCharges.rateRecordId, rateIds));
 
   return withUserContext(user, async (tx) => {
+    // ราคาขายที่อนุมัติ/รออนุมัติอยู่จะใช้ไม่ได้เมื่อเลือก Agent ใหม่ ต้องให้ผู้ใช้ยืนยันก่อน
+    const [activeRate] = await tx
+      .select({ id: sellingRates.id, status: sellingRates.status })
+      .from(sellingRates)
+      .where(and(eq(sellingRates.shipmentId, shipmentId), eq(sellingRates.isActive, true)))
+      .limit(1)
+      .for('update');
+    if (activeRate && ['Approved', 'Pending_Approval'].includes(activeRate.status)) {
+      if (!input.confirmReplacePrice) throw new Error('PRICE_WOULD_BE_REPLACED');
+      await tx
+        .update(sellingRates)
+        .set({ isActive: false, updatedAt: new Date() })
+        .where(eq(sellingRates.id, activeRate.id));
+    }
+
     // Supersede any previously active comparison for this shipment
     await tx
       .update(costComparisons)
@@ -130,6 +147,8 @@ export async function selectWinningAgentForShipment(
         selectedRateRecordId: chosen.id,
         selectionReason: input.selectionReason,
         comparedCount: verifiedRates.length,
+        replacedSellingRateId:
+          activeRate && input.confirmReplacePrice ? activeRate.id : undefined,
       },
       reason: input.selectionReason,
     });
@@ -221,6 +240,8 @@ export async function mapUnmappedChargeForUser(
         .onConflictDoNothing({ target: chargeAliases.aliasPattern });
     }
 
+    await invalidateVerifiedRateAndCascade(tx, rate);
+
     await writeAuditLog(tx, {
       entityType: rate.shipmentId ? 'shipment' : 'rate_record',
       entityId: rate.shipmentId ?? rateRecordId,
@@ -288,12 +309,7 @@ export async function applyExplicitFxToRate(
         .where(eq(rateCharges.id, c.id));
     }
 
-    if (rate.verificationStatus === 'Verified') {
-      await tx
-        .update(rateRecords)
-        .set({ verificationStatus: 'Awaiting_Verification', updatedAt: new Date() })
-        .where(eq(rateRecords.id, rateRecordId));
-    }
+    await invalidateVerifiedRateAndCascade(tx, rate);
 
     await writeAuditLog(tx, {
       entityType: rate.shipmentId ? 'shipment' : 'rate_record',

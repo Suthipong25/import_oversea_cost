@@ -95,6 +95,37 @@ export function assertNoConfidentialFields(payload: unknown, path = 'root'): voi
 }
 
 /**
+ * แปลงยอดขายรวมจากขั้น ② เป็น (quantity, unitPrice 4 ตำแหน่ง) สำหรับขั้น ③
+ * โดยตรวจให้ `quantity × unitPrice` ปัด 2 ตำแหน่งแล้วตรงกับยอดขายที่อนุมัติเสมอ (กันส่วนต่างปัดเศษ 0.01 บาท)
+ */
+export function deriveUnitAndQuantityFromSellingTotal(
+  sellingAmountThb: string | number,
+  quantity: string | number
+): { quantity: string; unitPrice: string } {
+  const qty = new Decimal(quantity);
+  const sell = new Decimal(sellingAmountThb);
+  if (qty.lte(1)) {
+    return {
+      quantity: qty.gt(0) ? qty.toFixed(2) : '1.00',
+      unitPrice: sell.toFixed(4),
+    };
+  }
+  const unit4 = sell.dividedBy(qty).toDecimalPlaces(4, Decimal.ROUND_HALF_UP);
+  const roundTripped = qty.times(unit4).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+  const target = sell.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+  if (roundTripped.eq(target)) {
+    return {
+      quantity: qty.toFixed(2),
+      unitPrice: unit4.toFixed(4),
+    };
+  }
+  return {
+    quantity: '1.00',
+    unitPrice: target.toFixed(4),
+  };
+}
+
+/**
  * คำนวณยอดรวมฝั่งใบเสนอราคาลูกค้า (Subtotal, Discount, VAT 7%, Grand Total)
  * คิดเฉพาะรายการขายที่แสดงให้ลูกค้าเห็นเท่านั้น — ไม่มีฟิลด์ต้นทุนหรือกำไรเข้ามาเกี่ยวข้อง
  */

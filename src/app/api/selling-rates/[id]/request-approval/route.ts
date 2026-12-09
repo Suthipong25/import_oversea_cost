@@ -30,8 +30,18 @@ export async function POST(
     if (err instanceof Error) {
       if (err.message === 'FORBIDDEN') return fail('FORBIDDEN', 'Insufficient permissions', 403);
       if (err.message === 'NOT_FOUND') return fail('NOT_FOUND', 'Selling rate not found', 404);
+      if (err.message === 'SELLING_RATE_REPLACED') {
+        return fail('INVALID_STATE_TRANSITION', 'ใบราคาขายนี้ถูกแทนที่แล้ว กรุณารีเฟรชหน้า', 409);
+      }
       if (err.message === 'EMPTY_SELLING_PRICE') {
         return fail('VALIDATION_FAILED', 'กรุณากรอกราคาขายอย่างน้อย 1 รายการและกดบันทึกก่อนส่งขออนุมัติ', 422);
+      }
+      if (err.message === 'UNCONVERTED_USD_COST') {
+        return fail(
+          'VALIDATION_FAILED',
+          'มีรายการต้นทุนสกุล USD ที่ยังไม่ได้แปลงเป็น THB กรุณากด Apply FX ในขั้น ① หรือกรอกต้นทุน THB ก่อน',
+          422
+        );
       }
       if (err.message === 'INVALID_STATE') {
         return fail('INVALID_STATE_TRANSITION', 'ไม่สามารถส่งขออนุมัติจากสถานะปัจจุบันได้', 409);

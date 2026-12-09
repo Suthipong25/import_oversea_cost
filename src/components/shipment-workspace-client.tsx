@@ -166,6 +166,12 @@ export function ShipmentWorkspaceClient(props: WorkspaceProps) {
     useState<WorkspaceRate | null>(null);
   const [selectionReason, setSelectionReason] = useState("");
   const [selectError, setSelectError] = useState<string | null>(null);
+  const [replaceWarning, setReplaceWarning] = useState(false);
+
+  // เปิด/ปิดหน้าต่างเลือก Agent ใหม่ทุกครั้งต้องเริ่มจากยังไม่ยืนยันแทนราคา
+  useEffect(() => {
+    setReplaceWarning(false);
+  }, [selectTargetRate]);
   const [selecting, setSelecting] = useState(false);
 
   // Explicit FX Convert modal
@@ -348,25 +354,27 @@ export function ShipmentWorkspaceClient(props: WorkspaceProps) {
           body: JSON.stringify({
             selectedRateRecordId: selectTargetRate.id,
             selectionReason: selectionReason.trim(),
+            confirmReplacePrice: replaceWarning,
           }),
         },
       );
       const json = (await res.json()) as {
         success: boolean;
-        error?: { message?: string };
+        error?: { code?: string; message?: string };
       };
       if (!res.ok || !json.success) {
+        if (json.error?.code === "PRICE_WOULD_BE_REPLACED") setReplaceWarning(true);
         setSelectError(json.error?.message ?? "ไม่สามารถบันทึกการเลือก Agent ได้");
         return;
       }
 
       setSelectTargetRate(null);
       setSelectionReason("");
+      setReplaceWarning(false);
       setStatusMessage(
         `บันทึกเลือก ${selectTargetRate.agentName} แล้ว — กำลังเปิดหน้า ② Sale Price Approve Request...`,
       );
       router.push(`/shipments/${props.shipment.id}/selling-rate`);
-      router.refresh();
     } catch {
       setSelectError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้");
     } finally {
@@ -1211,10 +1219,10 @@ export function ShipmentWorkspaceClient(props: WorkspaceProps) {
           role="dialog"
           aria-modal="true"
           aria-labelledby="sel-agent-title"
-          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-center justify-center p-4 print:hidden"
+          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-center justify-center p-4 print:hidden modal-backdrop"
         >
           <div
-            className="bg-[var(--surface-card)] border border-[var(--border-subtle)] rounded-[20px] p-6 w-full max-w-md space-y-5"
+            className="bg-[var(--surface-card)] border border-[var(--border-subtle)] rounded-[20px] p-6 w-full max-w-md space-y-5 modal-panel"
             style={{ boxShadow: "var(--shadow-modal)" }}
           >
             <div className="flex items-start justify-between">
@@ -1292,7 +1300,11 @@ export function ShipmentWorkspaceClient(props: WorkspaceProps) {
                   disabled={selecting}
                   className="px-4 py-2 rounded-xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-semibold disabled:opacity-50 ui-interactive"
                 >
-                  {selecting ? "กำลังบันทึก..." : "ยืนยันเลือก Agent นี้"}
+                  {selecting
+                    ? "กำลังบันทึก..."
+                    : replaceWarning
+                      ? "ยืนยันแทนราคาขายเดิม"
+                      : "ยืนยันเลือก Agent นี้"}
                 </button>
               </div>
             </form>
@@ -1306,10 +1318,10 @@ export function ShipmentWorkspaceClient(props: WorkspaceProps) {
           role="dialog"
           aria-modal="true"
           aria-labelledby="fx-modal-title"
-          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-center justify-center p-4 print:hidden"
+          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-center justify-center p-4 print:hidden modal-backdrop"
         >
           <div
-            className="bg-[var(--surface-card)] border border-[var(--border-subtle)] rounded-[20px] p-6 w-full max-w-md space-y-5"
+            className="bg-[var(--surface-card)] border border-[var(--border-subtle)] rounded-[20px] p-6 w-full max-w-md space-y-5 modal-panel"
             style={{ boxShadow: "var(--shadow-modal)" }}
           >
             <h2 id="fx-modal-title" className="text-base font-bold">
@@ -1386,10 +1398,10 @@ export function ShipmentWorkspaceClient(props: WorkspaceProps) {
           role="dialog"
           aria-modal="true"
           aria-labelledby="src-modal-title"
-          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-4 print:hidden"
+          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-4 print:hidden modal-backdrop"
         >
           <div
-            className="bg-[var(--surface-card)] border border-[var(--border-subtle)] rounded-[20px] w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden"
+            className="bg-[var(--surface-card)] border border-[var(--border-subtle)] rounded-[20px] w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden modal-panel"
             style={{ boxShadow: "var(--shadow-modal)" }}
           >
             <div className="px-5 py-4 bg-[var(--surface-subtle)] border-b border-[var(--border-subtle)] flex items-center justify-between">
@@ -1444,10 +1456,10 @@ export function ShipmentWorkspaceClient(props: WorkspaceProps) {
           role="dialog"
           aria-modal="true"
           aria-labelledby="add-sub-title"
-          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-center justify-center p-4 print:hidden"
+          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-center justify-center p-4 print:hidden modal-backdrop"
         >
           <div
-            className="bg-[var(--surface-card)] border border-[var(--border-subtle)] rounded-[20px] p-6 w-full max-w-md space-y-5"
+            className="bg-[var(--surface-card)] border border-[var(--border-subtle)] rounded-[20px] p-6 w-full max-w-md space-y-5 modal-panel"
             style={{ boxShadow: "var(--shadow-modal)" }}
           >
             <h2 id="add-sub-title" className="text-base font-bold">

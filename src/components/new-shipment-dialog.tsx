@@ -80,7 +80,6 @@ export function NewShipmentDialog() {
 
       setOpen(false);
       router.push(`/shipments/${json.data.id}`);
-      router.refresh();
     } catch {
       setError('เกิดข้อผิดพลาดในการเชื่อมต่อฐานข้อมูล');
     } finally {
@@ -104,11 +103,11 @@ export function NewShipmentDialog() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="new-shipment-title"
-          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-center justify-center p-4 modal-backdrop"
         >
           {/* Concentric radii: outer 20px, padding 24px, inner inputs 8px */}
           <div
-            className="w-full max-w-lg bg-[var(--surface-card)] border border-[var(--border-subtle)] rounded-[20px] p-6 space-y-6"
+            className="w-full max-w-lg bg-[var(--surface-card)] border border-[var(--border-subtle)] rounded-[20px] p-6 space-y-6 modal-panel"
             style={{ boxShadow: 'var(--shadow-modal)' }}
           >
             <div className="flex items-start justify-between gap-4">

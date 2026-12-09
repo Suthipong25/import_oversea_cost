@@ -32,6 +32,7 @@ export const CreateCatalogSubjectSchema = z.object({
     .enum(['Ocean', 'Origin_Local', 'Dest_Port', 'TH_Local_Transport', 'Insurance_Misc', 'Other'])
     .default('Other'),
   defaultWhtPercent: z.coerce.number().min(0).max(30).default(0),
+  defaultVatPercent: z.coerce.number().min(0).max(30).optional(),
   isSectionHeader: z.boolean().default(false),
   aliases: z.array(z.string().trim().min(1).max(120)).default([]),
 });

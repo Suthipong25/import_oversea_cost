@@ -11,6 +11,7 @@ export interface ManagedSubjectItem {
   nameTh: string | null;
   category: string;
   defaultWhtPercent: string;
+  defaultVatPercent: string;
   isSectionHeader: boolean;
   aliases: string[];
 }
@@ -50,6 +51,7 @@ export function SubjectsManagerClient({ subjects }: { subjects: ManagedSubjectIt
   const [nameTh, setNameTh] = useState('');
   const [category, setCategory] = useState<string>('Dest_Port');
   const [defaultWhtPercent, setDefaultWhtPercent] = useState('0');
+  const [defaultVatPercent, setDefaultVatPercent] = useState('0');
   const [isSectionHeader, setIsSectionHeader] = useState(false);
   const [aliasesText, setAliasesText] = useState('');
   const [saving, setSaving] = useState(false);
@@ -79,6 +81,7 @@ export function SubjectsManagerClient({ subjects }: { subjects: ManagedSubjectIt
     setNameTh('');
     setCategory('Dest_Port');
     setDefaultWhtPercent('0');
+    setDefaultVatPercent('0');
     setIsSectionHeader(false);
     setAliasesText('');
     setError(null);
@@ -91,6 +94,7 @@ export function SubjectsManagerClient({ subjects }: { subjects: ManagedSubjectIt
     setNameTh(sub.nameTh ?? '');
     setCategory(sub.category);
     setDefaultWhtPercent(Number(sub.defaultWhtPercent || '0').toString());
+    setDefaultVatPercent(Number(sub.defaultVatPercent || '0').toString());
     setIsSectionHeader(sub.isSectionHeader);
     setAliasesText(sub.aliases.join(', '));
     setError(null);
@@ -118,6 +122,7 @@ export function SubjectsManagerClient({ subjects }: { subjects: ManagedSubjectIt
           nameTh: nameTh || null,
           category,
           defaultWhtPercent: Number(defaultWhtPercent) || 0,
+          defaultVatPercent: Number(defaultVatPercent) || 0,
           isSectionHeader,
           aliases,
         }),
@@ -243,6 +248,9 @@ export function SubjectsManagerClient({ subjects }: { subjects: ManagedSubjectIt
                   </td>
                   <td className="py-3 px-4 text-right tabular-nums font-medium">
                     {Number(sub.defaultWhtPercent) > 0 ? `${sub.defaultWhtPercent}%` : '—'}
+                    {Number(sub.defaultVatPercent) > 0 && (
+                      <span className="block text-[11px] text-[var(--text-muted)]">VAT {Number(sub.defaultVatPercent)}%</span>
+                    )}
                   </td>
                   <td className="py-3 px-4">
                     {sub.aliases.length > 0 ? (
@@ -306,10 +314,10 @@ export function SubjectsManagerClient({ subjects }: { subjects: ManagedSubjectIt
           onClick={(e) => {
             if (e.target === e.currentTarget) setModalOpen(false);
           }}
-          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-center justify-center p-4 modal-backdrop"
         >
           <div
-            className="w-full max-w-lg bg-[var(--surface-card)] border border-[var(--border-subtle)] rounded-[20px] p-6 space-y-5"
+            className="w-full max-w-lg bg-[var(--surface-card)] border border-[var(--border-subtle)] rounded-[20px] p-6 space-y-5 modal-panel"
             style={{ boxShadow: 'var(--shadow-modal)' }}
           >
             <div className="flex items-start justify-between gap-4">
@@ -389,6 +397,20 @@ export function SubjectsManagerClient({ subjects }: { subjects: ManagedSubjectIt
                     onChange={(e) => setDefaultWhtPercent(e.target.value)}
                     className="w-full px-3 py-2 rounded-lg border border-[var(--border-default)] bg-[var(--surface-card)] text-right tabular-nums"
                   />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="sub-vat" className="block font-semibold">
+                    VAT ตั้งต้น
+                  </label>
+                  <select
+                    id="sub-vat"
+                    value={defaultVatPercent}
+                    onChange={(e) => setDefaultVatPercent(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-[var(--border-default)] bg-[var(--surface-card)]"
+                  >
+                    <option value="0">ไม่คิด VAT</option>
+                    <option value="7">VAT 7%</option>
+                  </select>
                 </div>
               </div>
 

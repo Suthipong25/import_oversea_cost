@@ -24,7 +24,7 @@ import type { StandaloneAgentCostItem } from '@/modules/agent-costs/service';
 import type { ShipmentListItem } from '@/modules/shipments/repo';
 import type { LiveFxSnapshot } from '@/lib/fx/live-rate';
 import {
-  isDestinationCharge,
+  isVolumeFixedCharge,
   isLocalCharge,
   parseVolumeMultiplierFromSummary,
 } from '@/domain/comparison/scope';
@@ -402,7 +402,6 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
         return;
       }
       router.push(`/shipments/${json.data.shipmentId}`);
-      router.refresh();
     } catch {
       setError('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้');
     } finally {
@@ -594,7 +593,7 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
 
         for (const ch of rows) {
           if (ch.cellStatus !== 'QUOTED') continue;
-          const isDest = isDestinationCharge(ch.rawChargeName, ch.category);
+          const isDest = isVolumeFixedCharge(ch.rawChargeName, ch.category, editModeType === 'LCL', ch.chargeUnit);
           const rowRatio = isDest ? new Decimal(1) : liveDetailRatio;
 
           if (ch.whtAmount) wht = wht.plus(new Decimal(ch.whtAmount).times(rowRatio));
@@ -622,7 +621,7 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
         localDetailTotals: localSum,
         liveDetailTotals: grandSum,
       };
-    }, [activeDetailItem, liveDetailRatio]);
+    }, [activeDetailItem, liveDetailRatio, editModeType]);
 
   async function saveDetailMetaValues(nextSummaryOverride?: string) {
     if (!activeDetailItem || detailBusy) return;
@@ -768,7 +767,7 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
       {error && (
         <div
           role="alert"
-          className="p-3.5 rounded-xl bg-[var(--status-danger-bg)] border border-[var(--status-danger-border)] text-xs font-medium text-[var(--status-danger-fg)] flex items-center justify-between gap-2"
+          className="p-3.5 rounded-xl bg-[var(--status-danger-bg)] border border-[var(--status-danger-border)] text-xs font-medium text-[var(--status-danger-fg)] flex items-center justify-between gap-2 page-enter"
         >
           <span>{error}</span>
           <button type="button" onClick={() => setError(null)} aria-label="ปิดข้อความแจ้งเตือน">
@@ -778,7 +777,7 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
       )}
 
       {notice && (
-        <div className="p-3.5 rounded-xl bg-[var(--status-success-bg)] border border-[var(--status-success-border)] text-xs font-medium text-[var(--status-success-fg)] flex items-center justify-between gap-2">
+        <div className="p-3.5 rounded-xl bg-[var(--status-success-bg)] border border-[var(--status-success-border)] text-xs font-medium text-[var(--status-success-fg)] flex items-center justify-between gap-2 page-enter">
           <span>{notice}</span>
           <button type="button" onClick={() => setNotice(null)} aria-label="ปิดข้อความแจ้งผล">
             <X className="w-3.5 h-3.5" aria-hidden="true" />
@@ -788,7 +787,7 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
 
       {/* ==================== TAB 1: รายการ COST AGENT ==================== */}
       {activeTab === 'library' && (
-        <div className="space-y-4">
+        <div className="space-y-4 page-enter">
           {/* Filter & Search Card */}
           <div className="card-elevated rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="กรองตามประเภทงาน">
@@ -1022,7 +1021,7 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
 
       {/* ==================== TAB 2: ประวัติงาน (ติดตามครบ 3 ขั้นตอน) ==================== */}
       {activeTab === 'history' && (
-        <div className="space-y-4">
+        <div className="space-y-4 page-enter">
           {/* Filter Bar */}
           {props.shipments.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1158,7 +1157,11 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
                             </div>
                             <div className="font-mono text-[11px] text-[var(--text-secondary)] mt-0.5">
                               {s.containers
-                                .map((c) => `${c.quantity}×${c.containerType}`)
+                                .map((c) =>
+                                  c.containerType.toUpperCase() === 'LCL'
+                                    ? `${Number(c.quantity)} CBM (LCL)`
+                                    : `${c.quantity}×${c.containerType}`
+                                )
                                 .join(' + ')}
                             </div>
                           </td>
@@ -1384,10 +1387,10 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
           onClick={(e) => {
             if (e.target === e.currentTarget) setAddOpen(false);
           }}
-          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-center justify-center p-4 modal-backdrop"
         >
           <div
-            className="w-full max-w-xl bg-[var(--surface-card)] border border-[var(--border-subtle)] rounded-[20px] p-6 space-y-5 max-h-[92vh] overflow-y-auto"
+            className="w-full max-w-xl bg-[var(--surface-card)] border border-[var(--border-subtle)] rounded-[20px] p-6 space-y-5 max-h-[92vh] overflow-y-auto modal-panel"
             style={{ boxShadow: 'var(--shadow-modal)' }}
           >
             <div className="flex items-start justify-between gap-4">
@@ -1485,6 +1488,7 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
                     {createModalMultiplier > 1 && (
                       <span className="px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] font-mono font-bold text-[10px]">
                         คูณราคา ×{createModalMultiplier}
+                        {modeType === 'LCL' ? ' (ยกเว้นค่าต่อ B/L / ต่องาน)' : ''}
                       </span>
                     )}
                   </div>
@@ -1579,9 +1583,9 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
           onClick={(e) => {
             if (e.target === e.currentTarget) setActiveDetailId(null);
           }}
-          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex justify-end"
+          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex justify-end modal-backdrop"
         >
-          <div className="w-full max-w-2xl h-full bg-[var(--surface-card)] border-l border-[var(--border-subtle)] shadow-2xl flex flex-col text-xs">
+          <div className="w-full max-w-2xl h-full bg-[var(--surface-card)] border-l border-[var(--border-subtle)] shadow-2xl flex flex-col text-xs drawer-panel-right">
             {/* Drawer Header */}
             <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-start justify-between gap-4">
               <div className="space-y-1">
@@ -1794,7 +1798,7 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
                       </thead>
                       <tbody className="divide-y divide-[var(--border-subtle)]">
                         {agentCharges.map((ch) => {
-                          const isDest = isDestinationCharge(ch.rawChargeName, ch.category);
+                          const isDest = isVolumeFixedCharge(ch.rawChargeName, ch.category, editModeType === 'LCL', ch.chargeUnit);
                           const rowRatio = isDest ? new Decimal(1) : liveDetailRatio;
                           const displayWht = scaleValueByRatio(ch.whtAmount, rowRatio) ?? ch.whtAmount;
                           const displayVat = scaleValueByRatio(ch.vatAmount, rowRatio) ?? ch.vatAmount;
@@ -1996,7 +2000,7 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
                       </thead>
                       <tbody className="divide-y divide-[var(--border-subtle)]">
                         {localCharges.map((ch) => {
-                          const isDest = isDestinationCharge(ch.rawChargeName, ch.category);
+                          const isDest = isVolumeFixedCharge(ch.rawChargeName, ch.category, editModeType === 'LCL', ch.chargeUnit);
                           const rowRatio = isDest ? new Decimal(1) : liveDetailRatio;
                           const displayWht = scaleValueByRatio(ch.whtAmount, rowRatio) ?? ch.whtAmount;
                           const displayVat = scaleValueByRatio(ch.vatAmount, rowRatio) ?? ch.vatAmount;

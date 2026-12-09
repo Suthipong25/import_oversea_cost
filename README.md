@@ -81,7 +81,7 @@
 | `GEMINI_API_KEY` | แนะนำ | Google Gemini API key สำหรับ AI อ่านใบราคาจากรูปภาพ/PDF |
 | `GEMINI_MODEL` | ไม่บังคับ | ค่าเริ่มต้น `gemini-3.6-flash` |
 | `REQUIRE_AUTH` | ไม่บังคับ | `true` บังคับหน้า Login / `false` เข้าใช้งานภายในได้ทันที |
-| `SEED_DEFAULT_PASSWORD` | ไม่บังคับ | รหัสผ่านตั้งต้นสำหรับบัญชีทดสอบตอนรัน `db:seed` |
+| `SEED_DEFAULT_PASSWORD` | จำเป็นตอน seed | รหัสผ่านตั้งต้นสำหรับบัญชีทดสอบตอนรัน `db:seed` |
 
 ---
 

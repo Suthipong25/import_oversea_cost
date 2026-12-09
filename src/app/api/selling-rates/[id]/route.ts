@@ -30,6 +30,9 @@ export async function PUT(
     if (err instanceof Error) {
       if (err.message === 'FORBIDDEN') return fail('FORBIDDEN', 'Insufficient permissions', 403);
       if (err.message === 'NOT_FOUND') return fail('NOT_FOUND', 'Selling rate not found', 404);
+      if (err.message === 'SELLING_RATE_REPLACED') {
+        return fail('INVALID_STATE_TRANSITION', 'ใบราคาขายนี้ถูกแทนที่แล้ว กรุณารีเฟรชหน้า', 409);
+      }
     }
     console.error('Update selling rate error:', err);
     return fail('INTERNAL_SERVER_ERROR', 'Failed to save selling rate', 500);

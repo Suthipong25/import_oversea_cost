@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import type { LiveFxSnapshot } from '@/lib/fx/live-rate';
 
@@ -16,31 +16,37 @@ export function LiveFxBadge({ initialRate, initialMeta, onRateChange }: LiveFxBa
   const [isLive, setIsLive] = useState<boolean>(initialMeta?.isLive ?? true);
   const [updatedAt, setUpdatedAt] = useState<string | null>(initialMeta?.updatedAt ?? null);
   const [refreshing, setRefreshing] = useState(false);
+  const onRateChangeRef = useRef(onRateChange);
+  onRateChangeRef.current = onRateChange;
 
-  const fetchRate = useCallback(
-    async (force: boolean) => {
-      if (force) setRefreshing(true);
-      try {
-        const res = await fetch(`/api/fx/usd-thb${force ? '?refresh=1' : ''}`, {
-          cache: 'no-store',
-        });
-        if (!res.ok) return;
-        const json = (await res.json()) as { success?: boolean; data?: LiveFxSnapshot };
-        if (json.success && json.data && Number.isFinite(json.data.rate)) {
-          setRate(json.data.rate);
-          setSource(json.data.source);
-          setIsLive(json.data.isLive);
-          setUpdatedAt(json.data.updatedAt);
-          onRateChange?.(json.data.rate);
-        }
-      } catch {
-        // Keep current rate if offline
-      } finally {
-        if (force) setRefreshing(false);
+  const fetchRate = useCallback(async (force: boolean) => {
+    if (force) setRefreshing(true);
+    try {
+      const res = await fetch(`/api/fx/usd-thb${force ? '?refresh=1' : ''}`, {
+        cache: 'no-store',
+      });
+      if (!res.ok) return;
+      const json = (await res.json()) as { success?: boolean; data?: LiveFxSnapshot };
+      if (json.success && json.data && Number.isFinite(json.data.rate)) {
+        setRate(json.data.rate);
+        setSource(json.data.source);
+        setIsLive(json.data.isLive);
+        setUpdatedAt(json.data.updatedAt);
+        onRateChangeRef.current?.(json.data.rate);
       }
-    },
-    [onRateChange]
-  );
+    } catch {
+      // Keep current rate if offline
+    } finally {
+      if (force) setRefreshing(false);
+    }
+  }, []);
+
+  // If SSR returned a DB/fallback rate (cold cache), hydrate live rate immediately in background
+  useEffect(() => {
+    if (!initialMeta?.isLive) {
+      void fetchRate(false);
+    }
+  }, [initialMeta?.isLive, fetchRate]);
 
   // Auto-refresh every 60s while tab is visible
   useEffect(() => {

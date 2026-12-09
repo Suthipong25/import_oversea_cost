@@ -66,4 +66,18 @@ describe('Selling Rate Calculator (decimal.js — No Auto-Markup)', () => {
     expect(res.vatAmount).toBe('980.0000'); // 7% of 14,000
     expect(res.grandTotalSelling).toBe('14980.0000');
   });
+
+  it('does not throw on incomplete or malformed numeric typing such as 933..34', () => {
+    const res = calculateSellingRate({
+      lines: [
+        { costAmountThb: '1000', sellingAmountThb: '933..34', isVatApplicable: false },
+      ],
+      discountAmount: '12.',
+      vatPercent: '7',
+    });
+
+    expect(res.totalCostThb).toBe('1000.0000');
+    expect(res.netSellingExclVat).toBe('0.0000');
+    expect(res.hasAnySellingPrice).toBe(false);
+  });
 });

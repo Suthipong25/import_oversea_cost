@@ -17,7 +17,7 @@ import {
 import { writeAuditLog } from '@/lib/audit/logger';
 import { canViewAllShipments, hasPermission } from '@/lib/auth/rbac';
 import type { AuthUser } from '@/lib/auth/session';
-import { isDestinationCharge } from '@/domain/comparison/scope';
+import { isDestinationCharge, parseVolumeMultiplierFromSummary } from '@/domain/comparison/scope';
 import { calculateSellingRate } from '@/domain/pricing/calculator';
 import type {
   RequestApprovalInput,
@@ -90,6 +90,7 @@ export async function getOrInitSellingRateWorkspace(user: AuthUser, shipmentId: 
       id: rateRecords.id,
       agentName: suppliers.name,
       verificationStatus: rateRecords.verificationStatus,
+      containerSummary: rateRecords.containerSummary,
     })
     .from(rateRecords)
     .innerJoin(suppliers, eq(rateRecords.supplierId, suppliers.id))
@@ -131,7 +132,10 @@ export async function getOrInitSellingRateWorkspace(user: AuthUser, shipmentId: 
       .orderBy(asc(chargeCatalog.displayOrder));
 
     const quotedCostLines = costLines.filter(
-      (c) => c.cellStatus === 'QUOTED' && c.amountThb !== null && Number(c.amountThb) > 0
+      (c) =>
+        c.cellStatus === 'QUOTED' &&
+        ((c.amountThb !== null && Number(c.amountThb) > 0) ||
+          (c.amountUsd !== null && Number(c.amountUsd) > 0))
     );
 
     const calc = calculateSellingRate({
@@ -146,7 +150,16 @@ export async function getOrInitSellingRateWorkspace(user: AuthUser, shipmentId: 
 
     const lclContainer = containers.find((c) => c.containerType.toUpperCase() === 'LCL');
     const isLcl = Boolean(lclContainer);
-    const lclVolume = lclContainer && Number(lclContainer.quantity) > 0 ? Number(lclContainer.quantity) : 1;
+    const parsedFromRate =
+      isLcl && selectedRateRow.containerSummary
+        ? parseVolumeMultiplierFromSummary(selectedRateRow.containerSummary)
+        : 0;
+    const lclVolume =
+      parsedFromRate > 0
+        ? parsedFromRate
+        : lclContainer && Number(lclContainer.quantity) > 0
+          ? Number(lclContainer.quantity)
+          : 1;
     const isAutoCompareTitle = shipment.customerName.startsWith('เปรียบเทียบ ');
     const defaultDocMeta = {
       jobNo: '',
@@ -156,7 +169,7 @@ export async function getOrInitSellingRateWorkspace(user: AuthUser, shipmentId: 
       commodity: shipment.commodityDescription ?? '',
       volume:
         containers
-          .map((c) => (c.containerType === 'LCL' ? `${c.quantity} CBM (LCL)` : `${c.quantity}×${c.containerType}`))
+          .map((c) => (c.containerType === 'LCL' ? `${lclVolume} CBM (LCL)` : `${c.quantity}×${c.containerType}`))
           .join(' + ') || '',
       weightKgs: '',
       measureCbm: isLcl && lclVolume > 0 ? String(lclVolume) : '',
@@ -339,8 +352,18 @@ export async function updateSellingRateForUser(
   });
 
   return withUserContext(user, async (tx) => {
+    // ใบที่ถูกแทนแล้ว บันทึกจากแท็บเก่าไม่ได้ (ล็อกแถวกันถูกแทนระหว่างบันทึก)
+    const [locked] = await tx
+      .select({ isActive: sellingRates.isActive })
+      .from(sellingRates)
+      .where(eq(sellingRates.id, sellingRateId))
+      .limit(1)
+      .for('update');
+    if (!locked?.isActive) throw new Error('SELLING_RATE_REPLACED');
+    await assertNoUnconvertedUsdCosts(tx, sellingRateId);
+
     // Editing an Approved or Returned or Needs_Review selling rate resets status to Draft (revokes prior approval!)
-    const nextStatus = existing.status === 'Pending_Approval' ? 'Draft' : 'Draft';
+    const nextStatus = 'Draft' as const;
 
     const [updated] = await tx
       .update(sellingRates)
@@ -487,6 +510,16 @@ export async function requestSellingRateApproval(
   }
 
   return withUserContext(user, async (tx) => {
+    // ใบที่ถูกแทนแล้ว ส่งขออนุมัติจากแท็บเก่าไม่ได้
+    const [locked] = await tx
+      .select({ isActive: sellingRates.isActive })
+      .from(sellingRates)
+      .where(eq(sellingRates.id, sellingRateId))
+      .limit(1)
+      .for('update');
+    if (!locked?.isActive) throw new Error('SELLING_RATE_REPLACED');
+    await assertNoUnconvertedUsdCosts(tx, sellingRateId);
+
     const now = new Date();
     const [updated] = await tx
       .update(sellingRates)
@@ -518,6 +551,105 @@ export async function requestSellingRateApproval(
   });
 }
 
+type PricingTx = Parameters<Parameters<typeof withUserContext>[1]>[0];
+
+async function assertNoUnconvertedUsdCosts(tx: PricingTx, sellingRateId: string) {
+  const rows = await tx
+    .select({
+      costAmountThb: sellingRateCharges.costAmountThb,
+      costAmountUsd: sellingRateCharges.costAmountUsd,
+    })
+    .from(sellingRateCharges)
+    .where(eq(sellingRateCharges.sellingRateId, sellingRateId));
+
+  const hasUnconverted = rows.some(
+    (r) =>
+      r.costAmountUsd !== null &&
+      Number(r.costAmountUsd) > 0 &&
+      Number(r.costAmountThb) <= 0
+  );
+  if (hasUnconverted) {
+    throw new Error('UNCONVERTED_USD_COST');
+  }
+}
+
+/**
+ * เขียนผลอนุมัติราคาขาย (Snapshot + สถานะ Approved + Audit) ภายใน Transaction ที่ล็อกแถวไว้แล้ว
+ * ใช้ร่วมกันระหว่าง "อนุมัติ" (มีผู้อนุมัติ) และ "ยืนยันราคา" (โหมดภายในที่ยังไม่มีระบบอนุมัติ)
+ */
+async function writeApproval(
+  tx: PricingTx,
+  user: AuthUser,
+  existing: typeof sellingRates.$inferSelect,
+  sellingRateId: string,
+  options: { viaInternalConfirm?: boolean } = {}
+) {
+  // Enforce strict Maker-Checker when REQUIRE_AUTH=true
+  if (process.env.REQUIRE_AUTH === 'true' && existing.createdBy === user.id) {
+    throw new Error('MAKER_CHECKER_BLOCKED');
+  }
+
+  const lines = await tx
+    .select()
+    .from(sellingRateCharges)
+    .where(eq(sellingRateCharges.sellingRateId, sellingRateId))
+    .orderBy(asc(sellingRateCharges.displayOrder));
+
+  const snapshotData = {
+    approvedAt: new Date().toISOString(),
+    approvedBy: user.id,
+    totalCostThb: existing.totalCostThb,
+    totalSellingBeforeVat: existing.totalSellingBeforeVat,
+    discountAmount: existing.discountAmount,
+    netSellingExclVat: existing.netSellingExclVat,
+    grossProfit: existing.grossProfit,
+    markupPercent: existing.markupPercent,
+    grossMarginPercent: existing.grossMarginPercent,
+    vatPercent: existing.vatPercent,
+    vatAmount: existing.vatAmount,
+    grandTotalSelling: existing.grandTotalSelling,
+    lines: lines.map((l) => ({
+      description: l.description,
+      category: l.category,
+      costAmountThb: l.costAmountThb,
+      sellingAmountThb: l.sellingAmountThb,
+      chargeUnit: l.chargeUnit,
+      quantity: l.quantity,
+      isVatApplicable: l.isVatApplicable,
+    })),
+  };
+
+  const now = new Date();
+  const [updated] = await tx
+    .update(sellingRates)
+    .set({
+      status: 'Approved',
+      approvedBy: user.id,
+      approvedAt: now,
+      snapshotData,
+      updatedAt: now,
+    })
+    .where(eq(sellingRates.id, sellingRateId))
+    .returning();
+
+  await writeAuditLog(tx, {
+    entityType: 'shipment',
+    entityId: existing.shipmentId,
+    action: 'APPROVE_SALE_PRICE',
+    actorId: user.id,
+    previousState: { status: existing.status },
+    newState: {
+      status: 'Approved',
+      ...(options.viaInternalConfirm ? { via: 'INTERNAL_CONFIRM' } : {}),
+      grandTotalSelling: existing.grandTotalSelling,
+      grossProfit: existing.grossProfit,
+      grossMarginPercent: existing.grossMarginPercent,
+    },
+  });
+
+  return updated;
+}
+
 /**
  * ผู้อนุมัติทำการอนุมัติราคาขาย (Approve Sale Price):
  * - ตรวจสอบสิทธิ์ `pricing:approve` (เฉพาะ Sales Manager หรือ Management)
@@ -540,73 +672,52 @@ export async function approveSellingRate(user: AuthUser, sellingRateId: string) 
       .for('update');
 
     if (!existing) throw new Error('NOT_FOUND');
+    // ใบที่ถูกแทนแล้ว (เช่น เลือกผู้ชนะใหม่) อนุมัติจากแท็บเก่าไม่ได้ เพราะขั้น ③ จะไม่เห็น
+    if (!existing.isActive) throw new Error('SELLING_RATE_REPLACED');
     if (existing.status !== 'Pending_Approval') {
       throw new Error('INVALID_STATE');
     }
 
-    // Enforce strict Maker-Checker when REQUIRE_AUTH=true
-    if (process.env.REQUIRE_AUTH === 'true' && existing.createdBy === user.id) {
-      throw new Error('MAKER_CHECKER_BLOCKED');
+    return writeApproval(tx, user, existing, sellingRateId);
+  });
+}
+
+/**
+ * ยืนยันราคาขายในโหมดภายใน (ยังไม่เปิด login จึงไม่มีผู้อนุมัติ):
+ * กดครั้งเดียวผ่านขั้น ② ได้เลย — ตรวจสถานะ/ราคาแล้วเขียนผล Approved ให้ขั้น ③ ใช้ต่อ
+ * เมื่อเปิด `REQUIRE_AUTH="true"` ฟังก์ชันนี้ใช้ไม่ได้ ต้องผ่านการขอและอนุมัติตามเดิม
+ */
+export async function confirmSellingRateInternal(user: AuthUser, sellingRateId: string) {
+  if (process.env.REQUIRE_AUTH === 'true') throw new Error('APPROVAL_REQUIRED');
+  if (!hasPermission(user.role, 'pricing:edit')) {
+    throw new Error('FORBIDDEN');
+  }
+
+  return withUserContext(user, async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(sellingRates)
+      .where(eq(sellingRates.id, sellingRateId))
+      .limit(1)
+      .for('update');
+
+    if (!existing) throw new Error('NOT_FOUND');
+
+    if (!canViewAllShipments(user.role)) {
+      const [owner] = await tx
+        .select({ assignedUserId: shipments.assignedUserId })
+        .from(shipments)
+        .where(eq(shipments.id, existing.shipmentId))
+        .limit(1);
+      if (!owner || owner.assignedUserId !== user.id) throw new Error('FORBIDDEN');
     }
 
-    const lines = await tx
-      .select()
-      .from(sellingRateCharges)
-      .where(eq(sellingRateCharges.sellingRateId, sellingRateId))
-      .orderBy(asc(sellingRateCharges.displayOrder));
+    if (!existing.isActive) throw new Error('SELLING_RATE_REPLACED');
+    if (existing.status === 'Approved') throw new Error('INVALID_STATE');
+    if (Number(existing.netSellingExclVat) <= 0) throw new Error('EMPTY_SELLING_PRICE');
+    await assertNoUnconvertedUsdCosts(tx, sellingRateId);
 
-    const snapshotData = {
-      approvedAt: new Date().toISOString(),
-      approvedBy: user.id,
-      totalCostThb: existing.totalCostThb,
-      totalSellingBeforeVat: existing.totalSellingBeforeVat,
-      discountAmount: existing.discountAmount,
-      netSellingExclVat: existing.netSellingExclVat,
-      grossProfit: existing.grossProfit,
-      markupPercent: existing.markupPercent,
-      grossMarginPercent: existing.grossMarginPercent,
-      vatPercent: existing.vatPercent,
-      vatAmount: existing.vatAmount,
-      grandTotalSelling: existing.grandTotalSelling,
-      lines: lines.map((l) => ({
-        description: l.description,
-        category: l.category,
-        costAmountThb: l.costAmountThb,
-        sellingAmountThb: l.sellingAmountThb,
-        chargeUnit: l.chargeUnit,
-        quantity: l.quantity,
-        isVatApplicable: l.isVatApplicable,
-      })),
-    };
-
-    const now = new Date();
-    const [updated] = await tx
-      .update(sellingRates)
-      .set({
-        status: 'Approved',
-        approvedBy: user.id,
-        approvedAt: now,
-        snapshotData,
-        updatedAt: now,
-      })
-      .where(eq(sellingRates.id, sellingRateId))
-      .returning();
-
-    await writeAuditLog(tx, {
-      entityType: 'shipment',
-      entityId: existing.shipmentId,
-      action: 'APPROVE_SALE_PRICE',
-      actorId: user.id,
-      previousState: { status: existing.status },
-      newState: {
-        status: 'Approved',
-        grandTotalSelling: existing.grandTotalSelling,
-        grossProfit: existing.grossProfit,
-        grossMarginPercent: existing.grossMarginPercent,
-      },
-    });
-
-    return updated;
+    return writeApproval(tx, user, existing, sellingRateId, { viaInternalConfirm: true });
   });
 }
 
@@ -625,18 +736,20 @@ export async function returnSellingRate(
     throw new Error('FORBIDDEN');
   }
 
-  const [existing] = await db
-    .select()
-    .from(sellingRates)
-    .where(eq(sellingRates.id, sellingRateId))
-    .limit(1);
-
-  if (!existing) throw new Error('NOT_FOUND');
-  if (existing.status !== 'Pending_Approval') {
-    throw new Error('INVALID_STATE');
-  }
-
   return withUserContext(user, async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(sellingRates)
+      .where(eq(sellingRates.id, sellingRateId))
+      .limit(1)
+      .for('update');
+
+    if (!existing) throw new Error('NOT_FOUND');
+    if (!existing.isActive) throw new Error('SELLING_RATE_REPLACED');
+    if (existing.status !== 'Pending_Approval') {
+      throw new Error('INVALID_STATE');
+    }
+
     const [updated] = await tx
       .update(sellingRates)
       .set({

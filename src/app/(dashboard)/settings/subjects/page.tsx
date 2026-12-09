@@ -18,6 +18,7 @@ export default async function ChargeSubjectsPage() {
         nameTh: sub.nameTh,
         category: sub.category,
         defaultWhtPercent: sub.defaultWhtPercent,
+        defaultVatPercent: sub.defaultVatPercent,
         isSectionHeader: sub.isSectionHeader,
         aliases: aliases
           .filter((a) => a.chargeCatalogId === sub.id)

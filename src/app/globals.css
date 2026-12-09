@@ -63,6 +63,10 @@
   --color-destructive: var(--status-danger-fg);
 }
 
+html {
+  scroll-behavior: smooth;
+}
+
 body {
   background-color: var(--surface-canvas);
   color: var(--text-primary);
@@ -88,13 +92,60 @@ body {
 
 /* Targeted transition utility — never transition: all */
 .ui-interactive {
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease, opacity 140ms ease;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease, opacity 150ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+button.ui-interactive:not(:disabled):active,
+a.ui-interactive:active {
+  transform: translateY(0.5px) scale(0.985);
 }
 
 @keyframes pageEnter {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes backdropFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modalPanelEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes drawerRightEnter {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes drawerLeftEnter {
+  from {
+    opacity: 0;
+    transform: translateX(-24px);
   }
   to {
     opacity: 1;
@@ -105,7 +156,23 @@ body {
 /* Important: do NOT use fill-mode `forwards` or `both` with `transform`,
    otherwise the ancestor retains a containing block that traps `position: fixed` modals. */
 .page-enter {
-  animation: pageEnter 200ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: pageEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.modal-backdrop {
+  animation: backdropFade 160ms ease-out backwards;
+}
+
+.modal-panel {
+  animation: modalPanelEnter 200ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.drawer-panel-right {
+  animation: drawerRightEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.drawer-panel-left {
+  animation: drawerLeftEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 @keyframes navProgressIndeterminate {
@@ -122,6 +189,9 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
   *, *::before, *::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
@@ -133,7 +203,11 @@ body {
     size: A4 portrait;
     margin: 10mm;
   }
-  body {
+  html {
+  scroll-behavior: smooth;
+}
+
+body {
     background-color: #ffffff !important;
     color: #000000 !important;
     -webkit-print-color-adjust: exact;

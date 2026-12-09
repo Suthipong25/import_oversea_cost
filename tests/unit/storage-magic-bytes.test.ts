@@ -5,6 +5,8 @@ import {
   verifyDocumentSignature,
 } from '@/lib/storage/local';
 
+process.env.APP_SECRET = 'test_only_secret_not_real';
+
 describe('Upload Magic Bytes Validation', () => {
   it('accepts valid PDF, PNG, JPEG, and WEBP headers', () => {
     const pdf = validateFileMagicBytes(Buffer.from('%PDF-1.7\n1 0 obj', 'ascii'));

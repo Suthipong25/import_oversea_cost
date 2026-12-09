@@ -34,6 +34,9 @@ export async function POST(
     if (err instanceof Error) {
       if (err.message === 'FORBIDDEN') return fail('FORBIDDEN', 'ไม่มีสิทธิ์ส่งกลับรายการนี้', 403);
       if (err.message === 'NOT_FOUND') return fail('NOT_FOUND', 'Selling rate not found', 404);
+      if (err.message === 'SELLING_RATE_REPLACED') {
+        return fail('INVALID_STATE_TRANSITION', 'ใบราคาขายนี้ถูกแทนที่แล้ว กรุณารีเฟรชหน้า', 409);
+      }
       if (err.message === 'INVALID_STATE') {
         return fail('INVALID_STATE_TRANSITION', 'รายการนี้ไม่ได้อยู่ในสถานะรออนุมัติ', 409);
       }

@@ -12,7 +12,7 @@ export interface LiveFxSnapshot {
 }
 
 const CACHE_TTL_MS = 60_000; // 60 seconds real-time cache
-const FETCH_TIMEOUT_MS = 4_000;
+const FETCH_TIMEOUT_MS = 2_500;
 
 let cachedSnapshot: { data: LiveFxSnapshot; expiresAt: number } | null = null;
 let inflightPromise: Promise<LiveFxSnapshot> | null = null;
@@ -190,28 +190,8 @@ async function fetchFreshSnapshot(): Promise<LiveFxSnapshot> {
   return readFallbackRateFromDb();
 }
 
-/**
- * ดึงอัตราแลกเปลี่ยน USD -> THB แบบ Real-time พร้อมแคชในหน่วยความจำ 60 วินาที
- * และรวมคำขอที่เข้ามาพร้อมกัน (inflightPromise) เพื่อไม่ให้ยิง API ภายนอกซ้ำซ้อน
- *
- * ลำดับ Fallback อัตโนมัติ (Timeout แหล่งละ 4 วินาที, กรองค่าผิดปกติให้อยู่ในช่วง 15–80 บาท):
- *   1) Yahoo Finance (THB=X รายนาที — Real-time)
- *   2) ExchangeRate-API (open.er-api.com)
- *   3) Frankfurter (ECB)
- *   4) PostgreSQL (exchange_rates ล่าสุดที่เคยบันทึกไว้) -> ค่าสำรอง 33.0000
- */
-export async function getLiveUsdToThbRate(options?: {
-  forceRefresh?: boolean;
-}): Promise<LiveFxSnapshot> {
-  const now = Date.now();
-  if (!options?.forceRefresh && cachedSnapshot && cachedSnapshot.expiresAt > now) {
-    return cachedSnapshot.data;
-  }
-
-  if (!options?.forceRefresh && inflightPromise) {
-    return inflightPromise;
-  }
-
+function startBackgroundRefresh(): Promise<LiveFxSnapshot> {
+  if (inflightPromise) return inflightPromise;
   const promise = fetchFreshSnapshot()
     .then((data) => {
       cachedSnapshot = {
@@ -226,4 +206,36 @@ export async function getLiveUsdToThbRate(options?: {
 
   inflightPromise = promise;
   return promise;
+}
+
+/**
+ * ดึงอัตราแลกเปลี่ยน USD -> THB แบบ Real-time พร้อมแคชในหน่วยความจำ 60 วินาที
+ * และรวมคำขอที่เข้ามาพร้อมกัน (inflightPromise) เพื่อไม่ให้ยิง API ภายนอกซ้ำซ้อน
+ *
+ * เมื่อส่ง `nonBlocking: true` (สำหรับหน้า SSR):
+ * - หากมี cache เก่าอยู่จะคืนค่าทันทีแล้วอัปเดตเบื้องหลัง (stale-while-revalidate)
+ * - หากยังไม่มี cache เลยจะอ่านค่าล่าสุดจาก PostgreSQL แล้วอัปเดตเบื้องหลังเพื่อไม่ให้บล็อกการโหลดหน้า
+ */
+export async function getLiveUsdToThbRate(options?: {
+  forceRefresh?: boolean;
+  nonBlocking?: boolean;
+}): Promise<LiveFxSnapshot> {
+  const now = Date.now();
+  if (!options?.forceRefresh && cachedSnapshot && cachedSnapshot.expiresAt > now) {
+    return cachedSnapshot.data;
+  }
+
+  if (!options?.forceRefresh && options?.nonBlocking) {
+    void startBackgroundRefresh().catch(() => {});
+    if (cachedSnapshot) {
+      return cachedSnapshot.data;
+    }
+    return readFallbackRateFromDb();
+  }
+
+  if (!options?.forceRefresh && inflightPromise) {
+    return inflightPromise;
+  }
+
+  return startBackgroundRefresh();
 }
