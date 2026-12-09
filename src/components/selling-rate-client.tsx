@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '@/lib/ui/api-fetch';
 import { calcSellingFromMargin } from '@/domain/pricing/profit';
 import { useEffect, useMemo, useState } from 'react';
 import Image from 'next/image';
@@ -368,7 +369,7 @@ export function SellingRateClient(props: SellingRateWorkspaceProps) {
 
     setSaving(true);
     try {
-      const res = await fetch(`/api/selling-rates/${sellingRateId}`, {
+      const res = await apiFetch(`/api/selling-rates/${sellingRateId}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -402,7 +403,7 @@ export function SellingRateClient(props: SellingRateWorkspaceProps) {
     setActionBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/selling-rates/${sellingRateId}/request-approval`, {
+      const res = await apiFetch(`/api/selling-rates/${sellingRateId}/request-approval`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ requestNotes }),
@@ -431,7 +432,7 @@ export function SellingRateClient(props: SellingRateWorkspaceProps) {
     setActionBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/selling-rates/${sellingRateId}/confirm`, { method: 'POST' });
+      const res = await apiFetch(`/api/selling-rates/${sellingRateId}/confirm`, { method: 'POST' });
       const json = (await res.json()) as { success: boolean; error?: { message?: string } };
       if (!res.ok || !json.success) {
         setError(json.error?.message ?? 'ยืนยันราคาไม่สำเร็จ');
@@ -449,7 +450,7 @@ export function SellingRateClient(props: SellingRateWorkspaceProps) {
     setActionBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/selling-rates/${sellingRateId}/approve`, { method: 'POST' });
+      const res = await apiFetch(`/api/selling-rates/${sellingRateId}/approve`, { method: 'POST' });
       const json = (await res.json()) as { success: boolean; error?: { message?: string } };
       if (!res.ok || !json.success) {
         setError(json.error?.message ?? 'อนุมัติไม่สำเร็จ');
@@ -467,7 +468,7 @@ export function SellingRateClient(props: SellingRateWorkspaceProps) {
     setActionBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/selling-rates/${sellingRateId}/return`, {
+      const res = await apiFetch(`/api/selling-rates/${sellingRateId}/return`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reason: returnReason }),

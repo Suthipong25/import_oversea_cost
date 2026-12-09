@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '@/lib/ui/api-fetch';
 import { groupToPerkinItems } from '@/domain/quotations/perkin-groups';
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
@@ -263,7 +264,7 @@ export function QuotationClient(props: QuotationWorkspaceProps) {
     setSaving(true);
 
     try {
-      const res = await fetch(`/api/quotations/${q.id}`, {
+      const res = await apiFetch(`/api/quotations/${q.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -321,7 +322,7 @@ export function QuotationClient(props: QuotationWorkspaceProps) {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/quotations/${q.id}/send`, {
+      const res = await apiFetch(`/api/quotations/${q.id}/send`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sentChannel, sentRecipient, notes: sentNotes }),
@@ -344,7 +345,7 @@ export function QuotationClient(props: QuotationWorkspaceProps) {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/quotations/${q.id}/sync-price`, { method: 'POST' });
+      const res = await apiFetch(`/api/quotations/${q.id}/sync-price`, { method: 'POST' });
       const json = (await res.json()) as { success: boolean; error?: { message?: string } };
       if (!res.ok || !json.success) {
         setError(json.error?.message ?? 'ดึงราคาล่าสุดไม่สำเร็จ');
@@ -363,7 +364,7 @@ export function QuotationClient(props: QuotationWorkspaceProps) {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/quotations/${q.id}/revisions`, {
+      const res = await apiFetch(`/api/quotations/${q.id}/revisions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ changeSummary: revSummary }),

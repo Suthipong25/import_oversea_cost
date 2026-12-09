@@ -1,5 +1,6 @@
 "use client";
 
+import { apiFetch } from '@/lib/ui/api-fetch';
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -257,7 +258,7 @@ export function ShipmentWorkspaceClient(props: WorkspaceProps) {
       if (pastedText.trim()) fd.append("pastedText", pastedText.trim());
       if (selectedFile) fd.append("file", selectedFile);
 
-      const res = await fetch(`/api/shipments/${props.shipment.id}/rates`, {
+      const res = await apiFetch(`/api/shipments/${props.shipment.id}/rates`, {
         method: "POST",
         body: fd,
       });
@@ -316,7 +317,7 @@ export function ShipmentWorkspaceClient(props: WorkspaceProps) {
         field === "amountUsd" ? trimmed : (existingCharge?.amountUsd ?? null),
     };
 
-    const res = await fetch(`/api/rates/${rateId}/charges`, {
+    const res = await apiFetch(`/api/rates/${rateId}/charges`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -326,7 +327,7 @@ export function ShipmentWorkspaceClient(props: WorkspaceProps) {
   }
 
   async function handleVerify(rateId: string) {
-    const res = await fetch(`/api/rates/${rateId}/verify`, { method: "POST" });
+    const res = await apiFetch(`/api/rates/${rateId}/verify`, { method: "POST" });
     if (res.ok) {
       setStatusMessage("ยืนยันข้อมูลถูกต้อง (Verified) เรียบร้อยแล้ว");
       router.refresh();
@@ -335,7 +336,7 @@ export function ShipmentWorkspaceClient(props: WorkspaceProps) {
 
   async function handleDeleteRate(rateId: string, name: string) {
     if (!window.confirm(`ต้องการลบตาราง "${name}" ออกจากงานนี้ใช่ไหม?`)) return;
-    const res = await fetch(`/api/rates/${rateId}`, { method: "DELETE" });
+    const res = await apiFetch(`/api/rates/${rateId}`, { method: "DELETE" });
     if (res.ok) router.refresh();
   }
 
@@ -346,7 +347,7 @@ export function ShipmentWorkspaceClient(props: WorkspaceProps) {
     setSelecting(true);
 
     try {
-      const res = await fetch(
+      const res = await apiFetch(
         `/api/shipments/${props.shipment.id}/comparison/select`,
         {
           method: "POST",
@@ -389,7 +390,7 @@ export function ShipmentWorkspaceClient(props: WorkspaceProps) {
     learnAlias: boolean,
   ) {
     if (!targetCatalogId) return;
-    const res = await fetch(`/api/rates/${rateId}/map-charge`, {
+    const res = await apiFetch(`/api/rates/${rateId}/map-charge`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -413,7 +414,7 @@ export function ShipmentWorkspaceClient(props: WorkspaceProps) {
     if (!fxTargetRate) return;
     setApplyingFx(true);
     try {
-      const res = await fetch(`/api/rates/${fxTargetRate.id}/apply-fx`, {
+      const res = await apiFetch(`/api/rates/${fxTargetRate.id}/apply-fx`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -441,7 +442,7 @@ export function ShipmentWorkspaceClient(props: WorkspaceProps) {
   async function handleAddCustomSubject(e: React.FormEvent) {
     e.preventDefault();
     if (!newSubjectName.trim()) return;
-    const res = await fetch("/api/catalog", {
+    const res = await apiFetch("/api/catalog", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

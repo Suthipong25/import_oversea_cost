@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '@/lib/ui/api-fetch';
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Pencil, Plus, Search, Trash2, X } from 'lucide-react';
@@ -114,7 +115,7 @@ export function SubjectsManagerClient({ subjects }: { subjects: ManagedSubjectIt
     try {
       const endpoint = editingId ? `/api/catalog/${editingId}` : '/api/catalog';
       const method = editingId ? 'PATCH' : 'POST';
-      const res = await fetch(endpoint, {
+      const res = await apiFetch(endpoint, {
         method,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -149,15 +150,15 @@ export function SubjectsManagerClient({ subjects }: { subjects: ManagedSubjectIt
 
     setDeletingId(sub.id);
     try {
-      const res = await fetch(`/api/catalog/${sub.id}`, { method: 'DELETE' });
+      const res = await apiFetch(`/api/catalog/${sub.id}`, { method: 'DELETE' });
       const json = (await res.json()) as { success: boolean; error?: { message?: string } };
       if (!res.ok || !json.success) {
-        alert(json.error?.message ?? 'ลบหัวข้อไม่สำเร็จ');
+        // แจ้งเตือนผ่าน toast จาก apiFetch แล้ว
         return;
       }
       router.refresh();
     } catch {
-      alert('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้');
+      // แจ้งเตือนผ่าน toast จาก apiFetch แล้ว
     } finally {
       setDeletingId(null);
     }

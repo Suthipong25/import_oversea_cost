@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '@/lib/ui/api-fetch';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Trash2 } from 'lucide-react';
@@ -24,15 +25,15 @@ export function DeleteSupplierButton({
 
     setDeleting(true);
     try {
-      const res = await fetch(`/api/suppliers/${id}`, { method: 'DELETE' });
+      const res = await apiFetch(`/api/suppliers/${id}`, { method: 'DELETE' });
       const json = (await res.json()) as { success: boolean; error?: { message?: string } };
       if (!res.ok || !json.success) {
-        alert(json.error?.message ?? 'ลบรายชื่อ Agent ไม่สำเร็จ');
+        // แจ้งเตือนผ่าน toast จาก apiFetch แล้ว
         return;
       }
       router.refresh();
     } catch {
-      alert('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้');
+      // แจ้งเตือนผ่าน toast จาก apiFetch แล้ว
     } finally {
       setDeleting(false);
     }

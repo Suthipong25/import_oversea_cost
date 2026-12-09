@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '@/lib/ui/api-fetch';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Pencil, X } from 'lucide-react';
@@ -42,7 +43,7 @@ export function EditSupplierButton({
     setError(null);
     setSaving(true);
     try {
-      const res = await fetch(`/api/suppliers/${supplier.id}`, {
+      const res = await apiFetch(`/api/suppliers/${supplier.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

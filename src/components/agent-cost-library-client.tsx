@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '@/lib/ui/api-fetch';
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -326,7 +327,7 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
       if (pastedText.trim()) formData.append('pastedText', pastedText);
       if (selectedFile) formData.append('file', selectedFile);
 
-      const res = await fetch('/api/agent-costs', {
+      const res = await apiFetch('/api/agent-costs', {
         method: 'POST',
         body: formData,
       });
@@ -365,7 +366,7 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
 
     setError(null);
     try {
-      const res = await fetch(`/api/rates/${item.id}`, { method: 'DELETE' });
+      const res = await apiFetch(`/api/rates/${item.id}`, { method: 'DELETE' });
       const json = (await res.json()) as { success: boolean; error?: { message?: string } };
       if (!res.ok || !json.success) {
         setError(json.error?.message ?? 'ลบรายการไม่สำเร็จ');
@@ -384,7 +385,7 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
     setError(null);
     setComparing(true);
     try {
-      const res = await fetch('/api/agent-costs/compare', {
+      const res = await apiFetch('/api/agent-costs/compare', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -423,7 +424,7 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
     setDetailBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/rates/${rateId}/charges`, {
+      const res = await apiFetch(`/api/rates/${rateId}/charges`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -492,7 +493,7 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
             : matchedCatalog.category
         : defaultCategory;
 
-      const res = await fetch(`/api/rates/${activeDetailItem.id}/charges`, {
+      const res = await apiFetch(`/api/rates/${activeDetailItem.id}/charges`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -530,7 +531,7 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
     setDetailBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/rates/${rateId}/verify`, { method: 'POST' });
+      const res = await apiFetch(`/api/rates/${rateId}/verify`, { method: 'POST' });
       const json = (await res.json()) as { success: boolean; error?: { message?: string } };
       if (!res.ok || !json.success) {
         setError(json.error?.message ?? 'ยืนยันไม่สำเร็จ');
@@ -630,7 +631,7 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
     setDetailBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/agent-costs/${activeDetailItem.id}`, {
+      const res = await apiFetch(`/api/agent-costs/${activeDetailItem.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -674,7 +675,7 @@ export function AgentCostLibraryClient(props: AgentCostLibraryProps) {
     setDetailBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/rates/${rateId}/apply-fx`, {
+      const res = await apiFetch(`/api/rates/${rateId}/apply-fx`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '@/lib/ui/api-fetch';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus, Trash2, X } from 'lucide-react';
@@ -54,7 +55,7 @@ export function NewShipmentDialog() {
     setSubmitting(true);
 
     try {
-      const res = await fetch('/api/shipments', {
+      const res = await apiFetch('/api/shipments', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Package, ListChecks, Building2, Menu, X } from 'lucide-react';
 import { NavigationProgress } from './navigation-progress';
+import { ToastHost } from './toast-host';
 
 const NAV_ITEMS = [
   { href: '/shipments', label: 'รายการ Cost Agent', sub: 'Cost Agent & Compare', icon: Package },
@@ -90,6 +91,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <Suspense fallback={null}>
         <NavigationProgress />
       </Suspense>
+      <ToastHost />
       {/* Mobile Header Bar */}
       <div className="lg:hidden print:hidden sticky top-0 z-30 flex items-center justify-between px-4 py-3 bg-[var(--surface-sidebar)] text-white">
         <Link href="/shipments" className="flex items-center gap-2.5 font-bold text-sm">
