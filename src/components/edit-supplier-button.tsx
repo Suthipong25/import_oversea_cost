@@ -88,10 +88,10 @@ export function EditSupplierButton({
           onClick={(e) => {
             if (e.target === e.currentTarget) setOpen(false);
           }}
-          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-center justify-center p-4 text-left"
+          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-center justify-center p-4 text-left modal-backdrop"
         >
           <div
-            className="w-full max-w-md bg-[var(--surface-card)] border border-[var(--border-subtle)] rounded-[20px] p-6 space-y-5"
+            className="w-full max-w-md bg-[var(--surface-card)] border border-[var(--border-subtle)] rounded-[20px] p-6 space-y-5 modal-panel"
             style={{ boxShadow: 'var(--shadow-modal)' }}
           >
             <div className="flex items-start justify-between gap-4">

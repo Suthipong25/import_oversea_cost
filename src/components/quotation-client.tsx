@@ -1,5 +1,6 @@
 'use client';
 
+import { groupToPerkinItems } from '@/domain/quotations/perkin-groups';
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -79,6 +80,12 @@ export interface QuotationWorkspaceProps {
   } | null;
   initialItems: QuotationEditableItem[];
   isPriceStale: boolean;
+  lockedVersions: Array<{
+    quotationId: string;
+    quotationNumber: string;
+    versionNumber: number;
+    status: string;
+  }>;
 }
 
 function fmt(val: string | number): string {
@@ -181,7 +188,7 @@ export function QuotationClient(props: QuotationWorkspaceProps) {
         <div className="card-elevated rounded-2xl p-12 text-center space-y-3">
           <h1 className="text-base font-bold">ต้องอนุมัติราคาขาย (ขั้น ②) ก่อนออกใบ ③ Quotation</h1>
           <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
-            สถานะปัจจุบัน: <strong>{props.sellingRateStatus ?? 'ยังไม่ได้กรอกราคาขาย'}</strong> — กรุณากดส่งขออนุมัติและอนุมัติราคาขายในหน้า ② ก่อนครับ
+            สถานะปัจจุบัน: <strong>{props.sellingRateStatus ?? 'ยังไม่ได้กรอกราคาขาย'}</strong> — กรุณายืนยันราคาขายในหน้า ② ก่อนครับ
           </p>
           <Link
             href={`/shipments/${props.shipment.id}/selling-rate`}
@@ -189,6 +196,27 @@ export function QuotationClient(props: QuotationWorkspaceProps) {
           >
             ไปหน้า ② Sale Price Approve Request
           </Link>
+          {props.lockedVersions.length > 0 && (
+            <div className="pt-4 space-y-1.5 text-xs">
+              <p className="font-semibold">ใบเสนอราคาเวอร์ชันก่อนหน้า (อ่านอย่างเดียว)</p>
+              {props.lockedVersions.map((v) => (
+                <p key={`${v.quotationId}-${v.versionNumber}`}>
+                  {v.quotationNumber} v{v.versionNumber} ({v.status}):{' '}
+                  {(['th', 'en'] as const).map((lang) => (
+                    <a
+                      key={lang}
+                      href={`/api/quotations/${v.quotationId}/pdf?lang=${lang}&version=${v.versionNumber}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mx-1 font-medium text-[var(--accent)] hover:underline"
+                    >
+                      PDF {lang === 'th' ? 'ไทย' : 'English'}
+                    </a>
+                  ))}
+                </p>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     );
@@ -220,70 +248,7 @@ export function QuotationClient(props: QuotationWorkspaceProps) {
   }
 
   function consolidateToPerkinGroups() {
-    let freightLocal = new Decimal(0);
-    let clearance = new Decimal(0);
-    let handling = new Decimal(0);
-    let truck = new Decimal(0);
-
-    for (const it of items) {
-      const name = it.descriptionEn.toUpperCase();
-      const qty = new Decimal(Number(it.quantity) || 1);
-      const price = new Decimal(Number(String(it.unitPrice).replace(/,/g, '')) || 0);
-      const amt = qty.times(price);
-
-      if (name.includes('CLEARANCE') || name.includes('CUSTOMS') || name.includes('EDI')) {
-        clearance = clearance.plus(amt);
-      } else if (name.includes('TRANSPORT') || name.includes('TRUCK') || name.includes('DELIVERY')) {
-        truck = truck.plus(amt);
-      } else if (name.includes('HANDLING') || name.includes('SERVICE CHARGE')) {
-        handling = handling.plus(amt);
-      } else {
-        freightLocal = freightLocal.plus(amt);
-      }
-    }
-
-    const grouped: QuotationEditableItem[] = [];
-    if (freightLocal.gt(0)) {
-      grouped.push({
-        descriptionEn: 'Freight Charge & Local Charge',
-        descriptionTh: 'ค่าระวางเรือและค่าใช้จ่ายหน้าท่า',
-        quantity: '1',
-        chargeUnitText: '1',
-        unitPrice: freightLocal.toFixed(2),
-        isTaxable: true,
-      });
-    }
-    if (clearance.gt(0)) {
-      grouped.push({
-        descriptionEn: 'Import Clearance',
-        descriptionTh: 'ค่าพิธีการศุลกากรนำเข้า',
-        quantity: '1',
-        chargeUnitText: '1',
-        unitPrice: clearance.toFixed(2),
-        isTaxable: true,
-      });
-    }
-    if (handling.gt(0)) {
-      grouped.push({
-        descriptionEn: 'Handling Charge',
-        descriptionTh: 'ค่าบริการดำเนินการ',
-        quantity: '1',
-        chargeUnitText: '1',
-        unitPrice: handling.toFixed(2),
-        isTaxable: true,
-      });
-    }
-    if (truck.gt(0)) {
-      grouped.push({
-        descriptionEn: 'Truck cost',
-        descriptionTh: 'ค่าขนส่งในประเทศ',
-        quantity: '1',
-        chargeUnitText: '1',
-        unitPrice: truck.toFixed(2),
-        isTaxable: true,
-      });
-    }
-
+    const grouped: QuotationEditableItem[] = groupToPerkinItems(items);
     if (grouped.length > 0) {
       setItems(grouped);
       setNotice('รวมหมวดเป็นรายการตามฟอร์ม Perkin แล้ว — กด "บันทึก & อัปเดต PDF" เพื่อดูหน้าใบเสนอราคาใหม่');
@@ -502,7 +467,10 @@ export function QuotationClient(props: QuotationWorkspaceProps) {
             {isDraft ? (
               <button
                 type="button"
-                onClick={() => setSendOpen(true)}
+                onClick={() => {
+                  setError(null);
+                  setSendOpen(true);
+                }}
                 disabled={props.isPriceStale}
                 title={props.isPriceStale ? 'ราคาขายถูกอนุมัติใหม่ ต้องดึงราคาล่าสุดก่อนส่ง' : undefined}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed ui-interactive"
@@ -513,7 +481,10 @@ export function QuotationClient(props: QuotationWorkspaceProps) {
             ) : (
               <button
                 type="button"
-                onClick={() => setRevOpen(true)}
+                onClick={() => {
+                  setError(null);
+                  setRevOpen(true);
+                }}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] text-xs font-semibold ui-interactive"
               >
                 <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
@@ -593,7 +564,7 @@ export function QuotationClient(props: QuotationWorkspaceProps) {
         </div>
       )}
 
-      {error && (
+      {error && !sendOpen && !revOpen && (
         <div
           role="alert"
           className="p-3.5 rounded-xl bg-[var(--status-danger-bg)] border border-[var(--status-danger-border)] text-xs font-medium text-[var(--status-danger-fg)]"
@@ -1014,10 +985,10 @@ export function QuotationClient(props: QuotationWorkspaceProps) {
           onClick={(e) => {
             if (e.target === e.currentTarget) setSendOpen(false);
           }}
-          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-center justify-center p-4 modal-backdrop"
         >
           <div
-            className="bg-[var(--surface-card)] border border-[var(--border-subtle)] rounded-[20px] p-6 w-full max-w-md space-y-5"
+            className="bg-[var(--surface-card)] border border-[var(--border-subtle)] rounded-[20px] p-6 w-full max-w-md space-y-5 modal-panel"
             style={{ boxShadow: 'var(--shadow-modal)' }}
           >
             <div className="flex items-start justify-between">
@@ -1072,6 +1043,11 @@ export function QuotationClient(props: QuotationWorkspaceProps) {
                   className="w-full px-3 py-2 rounded-lg border border-[var(--border-default)]"
                 />
               </div>
+              {error && (
+                <div role="alert" className="p-2.5 rounded-lg bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]">
+                  {error}
+                </div>
+              )}
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
@@ -1102,10 +1078,10 @@ export function QuotationClient(props: QuotationWorkspaceProps) {
           onClick={(e) => {
             if (e.target === e.currentTarget) setRevOpen(false);
           }}
-          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-center justify-center p-4 modal-backdrop"
         >
           <div
-            className="bg-[var(--surface-card)] border border-[var(--border-subtle)] rounded-[20px] p-6 w-full max-w-md space-y-5"
+            className="bg-[var(--surface-card)] border border-[var(--border-subtle)] rounded-[20px] p-6 w-full max-w-md space-y-5 modal-panel"
             style={{ boxShadow: 'var(--shadow-modal)' }}
           >
             <div className="flex items-start justify-between">
@@ -1137,6 +1113,11 @@ export function QuotationClient(props: QuotationWorkspaceProps) {
                   className="w-full px-3 py-2 rounded-lg border border-[var(--border-default)]"
                 />
               </div>
+              {error && (
+                <div role="alert" className="p-2.5 rounded-lg bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]">
+                  {error}
+                </div>
+              )}
               <div className="flex justify-end gap-2">
                 <button
                   type="button"

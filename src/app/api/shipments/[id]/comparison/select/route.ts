@@ -43,6 +43,13 @@ export async function POST(
           409
         );
       }
+      if (err.message === 'PRICE_WOULD_BE_REPLACED') {
+        return fail(
+          'PRICE_WOULD_BE_REPLACED',
+          'งานนี้มีราคาขายที่อนุมัติหรือรออนุมัติอยู่ การเลือก Agent ใหม่จะยกเลิกราคานั้น และต้องทำราคาขายใหม่ในขั้น ②',
+          409
+        );
+      }
       if (err.message === 'SELECTED_RATE_NOT_VERIFIED') {
         return fail(
           'INVALID_STATE_TRANSITION',

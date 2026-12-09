@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { isVolumeFixedCharge } from '@/domain/comparison/scope';
 import Decimal from 'decimal.js';
-import { asc, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { db, withUserContext } from '@/lib/db';
 import {
   chargeAliases,
@@ -16,12 +17,13 @@ import { writeAuditLog } from '@/lib/audit/logger';
 import { hasPermission } from '@/lib/auth/rbac';
 import type { AuthUser } from '@/lib/auth/session';
 import {
-  isDestinationCharge,
   parseVolumeMultiplierFromSummary,
   runExtractionPipeline,
 } from '@/lib/ai/extract';
 import { getLiveUsdToThbRate } from '@/lib/fx/live-rate';
 import { matchChargeToCatalog, sumRateCharges } from '@/lib/ai/normalize';
+import { canEnterComparison } from '@/domain/workflow/rate-state';
+import type { RateVerificationStatus } from '@/domain/workflow/shipment-status';
 import { convertUsdToThb } from '@/domain/comparison/scope';
 import { savePrivateFile, signDocumentUrl, validateFileMagicBytes } from '@/lib/storage/local';
 import { findOrCreateAgentByName } from '@/modules/suppliers/service';
@@ -36,6 +38,7 @@ export interface StandaloneAgentCostCharge {
   vatAmount: string;
   amountThb: string | null;
   amountUsd: string | null;
+  chargeUnit: string | null;
   sourceTextSnippet: string | null;
 }
 
@@ -96,7 +99,7 @@ export async function listStandaloneAgentCosts(user: AuthUser) {
       .where(eq(chargeCatalog.isActive, true))
       .orderBy(asc(chargeCatalog.displayOrder)),
     db.select().from(suppliers).where(eq(suppliers.isActive, true)).orderBy(asc(suppliers.name)),
-    getLiveUsdToThbRate(),
+    getLiveUsdToThbRate({ nonBlocking: true }),
   ]);
 
   const rateIds = rateRows.map((r) => r.id);
@@ -148,6 +151,7 @@ export async function listStandaloneAgentCosts(user: AuthUser) {
         vatAmount: c.vatAmount,
         amountThb: c.amountThb,
         amountUsd: c.amountUsd,
+        chargeUnit: c.chargeUnit,
         sourceTextSnippet: c.sourceTextSnippet,
       })),
       createdAt: r.createdAt.toISOString(),
@@ -293,7 +297,12 @@ export async function createStandaloneAgentCost(
       const chargeRows = extractedCharges.map((ch) => {
         const matched = matchChargeToCatalog(ch.rawChargeName, catalogRows, aliasRows);
         const resolvedCategory = matched?.category ?? ch.categoryHint ?? 'Other';
-        const isDest = isDestinationCharge(ch.rawChargeName, resolvedCategory);
+        const isDest = isVolumeFixedCharge(
+          ch.rawChargeName,
+          resolvedCategory,
+          params.modeType === 'LCL',
+          ch.chargeUnit
+        );
         const appliedMult = isDest && ch.multiplier && ch.multiplier > 1 ? ch.multiplier : 1;
         const rawUsd = isDest ? (ch.unitAmountUsd ?? ch.amountUsd) : ch.amountUsd;
         const rawThb = isDest ? (ch.unitAmountThb ?? ch.amountThb) : ch.amountThb;
@@ -331,7 +340,9 @@ export async function createStandaloneAgentCost(
           vatAmount: rawVat !== null && rawVat !== undefined ? rawVat.toFixed(4) : '0.0000',
           chargeUnit: ch.chargeUnit ?? 'PER_SHIPMENT',
           sourcePage: ch.sourcePage ?? 1,
-          sourceTextSnippet: ch.sourceTextSnippet ?? null,
+          sourceTextSnippet: isDest
+            ? (ch.sourceTextSnippet?.replace(/\s*\(คูณ [0-9.]+\)$/, '') ?? null)
+            : (ch.sourceTextSnippet ?? null),
           confidenceScore: ch.confidenceScore !== null ? ch.confidenceScore.toFixed(3) : null,
           isVerified: false,
         };
@@ -442,7 +453,7 @@ export async function updateStandaloneAgentCostMeta(
       for (const ch of existingCharges) {
         if (ch.cellStatus !== 'QUOTED') continue;
         // หมวด Destination Charge (Dest_Port) ต้องคงค่าเดิมตามที่ใส่ไว้ ไม่คูณเพิ่มตามจำนวนของ
-        if (isDestinationCharge(ch.rawChargeName, ch.category)) continue;
+        if (isVolumeFixedCharge(ch.rawChargeName, ch.category, input.modeType === 'LCL', ch.chargeUnit)) continue;
 
         const nextAmountThb =
           ch.amountThb !== null
@@ -567,9 +578,32 @@ export async function createComparisonFromAgentCosts(
   const selectedRates = await db
     .select()
     .from(rateRecords)
-    .where(inArray(rateRecords.id, uniqueIds));
+    .where(and(inArray(rateRecords.id, uniqueIds), isNull(rateRecords.shipmentId)));
 
-  if (selectedRates.length < 2) throw new Error('NOT_FOUND');
+  if (selectedRates.length !== uniqueIds.length) throw new Error('NOT_FOUND');
+
+  if (new Set(selectedRates.map((r) => r.modeType.toUpperCase())).size > 1) {
+    throw new Error('MODE_MISMATCH');
+  }
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const guard = canEnterComparison(
+    selectedRates.map((r) => ({
+      id: r.id,
+      verificationStatus: r.verificationStatus as RateVerificationStatus,
+      polPortCode: r.polPortCode,
+      podPortCode: r.podPortCode,
+      validTo: r.validTo,
+    })),
+    todayIso
+  );
+  if (!guard.allowed) {
+    if (guard.reasons.some((r) => r.includes('human-verified'))) throw new Error('RATE_NOT_VERIFIED');
+    if (guard.reasons.some((r) => r.includes('Expired'))) throw new Error('RATE_EXPIRED');
+    if (guard.reasons.some((r) => r.includes('matching POL and POD'))) throw new Error('ROUTE_MISMATCH');
+    if (guard.reasons.some((r) => r.includes('At least 2'))) throw new Error('MIN_TWO_AGENTS');
+    throw new Error('MAX_FIVE_AGENTS');
+  }
 
   const allCharges = await db
     .select()

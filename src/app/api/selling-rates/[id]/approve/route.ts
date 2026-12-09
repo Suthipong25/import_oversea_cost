@@ -27,6 +27,9 @@ export async function POST(
       if (err.message === 'MAKER_CHECKER_BLOCKED') {
         return fail('MAKER_CHECKER_BLOCKED', 'ผู้สร้างไม่สามารถอนุมัติราคาขายของตนเองได้ (Maker-Checker)', 403);
       }
+      if (err.message === 'SELLING_RATE_REPLACED') {
+        return fail('INVALID_STATE_TRANSITION', 'ใบราคาขายนี้ถูกแทนที่แล้ว กรุณารีเฟรชหน้า', 409);
+      }
       if (err.message === 'INVALID_STATE') {
         return fail('INVALID_STATE_TRANSITION', 'รายการนี้ไม่ได้อยู่ในสถานะรออนุมัติ', 409);
       }

@@ -24,5 +24,5 @@ export default async function DashboardLayout({ children }: { children: React.Re
     );
   }
 
-  return <AppShell user={user}>{children}</AppShell>;
+  return <AppShell>{children}</AppShell>;
 }

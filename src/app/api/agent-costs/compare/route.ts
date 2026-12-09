@@ -39,6 +39,22 @@ export async function POST(request: Request) {
       if (err.message === 'MAX_FIVE_AGENTS') {
         return fail('VALIDATION_FAILED', 'เปรียบเทียบได้สูงสุด 5 รายการต่อครั้ง', 422);
       }
+      if (err.message === 'RATE_NOT_VERIFIED') {
+        return fail(
+          'VALIDATION_FAILED',
+          'กรุณากดดูรายละเอียดและยืนยันข้อมูล (Verify) Cost Agent ที่เลือกทุกเจ้าก่อนเปรียบเทียบ',
+          422
+        );
+      }
+      if (err.message === 'RATE_EXPIRED') {
+        return fail('VALIDATION_FAILED', 'มีใบราคาที่หมดอายุแล้ว ไม่สามารถนำเข้าเปรียบเทียบใหม่ได้', 422);
+      }
+      if (err.message === 'ROUTE_MISMATCH') {
+        return fail('VALIDATION_FAILED', 'Cost Agent ที่เลือกต้องมีเส้นทาง (POL → POD) ตรงกันทุกเจ้า', 422);
+      }
+      if (err.message === 'MODE_MISMATCH') {
+        return fail('VALIDATION_FAILED', 'ไม่สามารถเปรียบเทียบงาน FCL และ LCL ข้ามประเภทกันได้', 422);
+      }
       if (err.message === 'NOT_FOUND') {
         return fail('NOT_FOUND', 'ไม่พบรายการ Cost Agent ที่เลือก', 404);
       }

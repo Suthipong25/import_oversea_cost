@@ -42,6 +42,7 @@ export default async function QuotationPage({
       initialDocMeta={initialDocMeta}
       versions={data.versions}
       isPriceStale={data.isPriceStale}
+      lockedVersions={data.lockedVersions}
       activeVersion={
         data.activeVersion
           ? {

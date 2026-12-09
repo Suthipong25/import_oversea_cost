@@ -4,16 +4,16 @@ import { canViewAllShipments, hasPermission, isUserRole } from '@/lib/auth/rbac'
 
 describe('Password Hashing (scrypt)', () => {
   it('verifies matching password and rejects wrong password', () => {
-    const hash = hashPassword('Perkin2026!');
+    const hash = hashPassword('unit-test-only-password');
     expect(hash).toContain(':');
-    expect(verifyPassword('Perkin2026!', hash)).toBe(true);
+    expect(verifyPassword('unit-test-only-password', hash)).toBe(true);
     expect(verifyPassword('WrongPassword', hash)).toBe(false);
-    expect(verifyPassword('Perkin2026!', 'malformed-hash')).toBe(false);
+    expect(verifyPassword('unit-test-only-password', 'malformed-hash')).toBe(false);
   });
 
   it('produces unique salted hashes for the same password', () => {
-    const h1 = hashPassword('Perkin2026!');
-    const h2 = hashPassword('Perkin2026!');
+    const h1 = hashPassword('unit-test-only-password');
+    const h2 = hashPassword('unit-test-only-password');
     expect(h1).not.toBe(h2);
   });
 });

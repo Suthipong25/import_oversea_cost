@@ -24,7 +24,7 @@ export function getPool(): Pool {
     const pool = new Pool({
       connectionString,
       max: 10,
-      idleTimeoutMillis: 30_000,
+      idleTimeoutMillis: 120_000,
       connectionTimeoutMillis: 10_000,
       keepAlive: true,
     });

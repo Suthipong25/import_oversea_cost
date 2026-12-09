@@ -4,6 +4,7 @@ export const SelectWinningAgentSchema = z.object({
   selectedRateRecordId: z.string().uuid('Invalid rate record ID'),
   selectionReason: z.string().trim().min(2, 'กรุณาระบุเหตุผลที่เลือก Agent นี้').max(500),
   comparisonNotes: z.string().trim().max(1000).optional().nullable(),
+  confirmReplacePrice: z.boolean().optional(),
 });
 
 export const MapUnmappedChargeSchema = z.object({

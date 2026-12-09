@@ -35,6 +35,9 @@ export async function POST(
     if (err instanceof Error) {
       if (err.message === 'FORBIDDEN') return fail('FORBIDDEN', 'Insufficient permissions', 403);
       if (err.message === 'NOT_FOUND') return fail('NOT_FOUND', 'Quotation not found', 404);
+      if (err.message === 'INVALID_STATE') {
+        return fail('INVALID_STATE_TRANSITION', 'ใบเสนอราคาถูกออกเวอร์ชันใหม่ไปแล้ว กรุณาโหลดหน้าใหม่', 409);
+      }
     }
     console.error('Create revision error:', err);
     return fail('INTERNAL_SERVER_ERROR', 'Failed to create revision', 500);

@@ -5,7 +5,6 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Package, ListChecks, Building2, Menu, X } from 'lucide-react';
-import type { AuthUser } from '@/lib/auth/session';
 import { NavigationProgress } from './navigation-progress';
 
 const NAV_ITEMS = [
@@ -14,7 +13,7 @@ const NAV_ITEMS = [
   { href: '/settings/subjects', label: 'หัวข้อค่าใช้จ่าย', sub: 'FCL & LCL Subjects', icon: ListChecks },
 ];
 
-export function AppShell({ user, children }: { user: AuthUser; children: React.ReactNode }) {
+export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -83,21 +82,6 @@ export function AppShell({ user, children }: { user: AuthUser; children: React.R
           })}
         </nav>
       </div>
-
-      {/* Staff Identity Pill */}
-      <div className="p-3 rounded-xl bg-white/6 border border-white/10 space-y-1">
-        <div className="flex items-center gap-2.5">
-          <div className="w-7 h-7 rounded-lg bg-blue-500/25 border border-blue-400/30 text-blue-100 flex items-center justify-center text-xs font-bold shrink-0">
-            PK
-          </div>
-          <div className="min-w-0">
-            <div className="text-xs font-semibold text-white truncate">{user.fullName}</div>
-            <div className="text-[11px] text-[var(--text-sidebar-muted)] truncate">
-              Perkin PostgreSQL Live
-            </div>
-          </div>
-        </div>
-      </div>
     </div>
   );
 
@@ -134,12 +118,12 @@ export function AppShell({ user, children }: { user: AuthUser; children: React.R
       {/* Mobile Drawer */}
       {mobileOpen && (
         <div className="lg:hidden fixed inset-0 z-40 flex">
-          <div className="w-64 bg-[var(--surface-sidebar)] shadow-xl">{sidebarContent}</div>
+          <div className="w-64 bg-[var(--surface-sidebar)] shadow-xl drawer-panel-left">{sidebarContent}</div>
           <button
             type="button"
             aria-label="Dismiss navigation overlay"
             onClick={() => setMobileOpen(false)}
-            className="flex-1 bg-slate-950/40"
+            className="flex-1 bg-slate-950/40 modal-backdrop"
           />
         </div>
       )}

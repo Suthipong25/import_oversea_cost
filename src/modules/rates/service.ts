@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import Decimal from 'decimal.js';
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
-import { db, withUserContext } from '@/lib/db';
+import { db, withUserContext, type DbTransaction } from '@/lib/db';
 import {
   auditLogs,
   chargeAliases,
@@ -21,7 +21,8 @@ import {
 import { writeAuditLog } from '@/lib/audit/logger';
 import { canViewAllShipments, hasPermission } from '@/lib/auth/rbac';
 import type { AuthUser } from '@/lib/auth/session';
-import { isDestinationCharge, runExtractionPipeline } from '@/lib/ai/extract';
+import { runExtractionPipeline } from '@/lib/ai/extract';
+import { isVolumeFixedCharge } from '@/domain/comparison/scope';
 import { getLiveUsdToThbRate } from '@/lib/fx/live-rate';
 import { matchChargeToCatalog, parseMoneyInput, sumRateCharges } from '@/lib/ai/normalize';
 import { evaluateAgentScope, findLowestComparableRateId } from '@/domain/comparison/scope';
@@ -91,7 +92,7 @@ export async function getShipmentWorkspaceData(user: AuthUser, shipmentId: strin
         .innerJoin(suppliers, eq(rateRecords.supplierId, suppliers.id))
         .where(eq(rateRecords.shipmentId, shipmentId))
         .orderBy(asc(rateRecords.createdAt)),
-      getLiveUsdToThbRate(),
+      getLiveUsdToThbRate({ nonBlocking: true }),
       db
         .select({
           id: auditLogs.id,
@@ -387,7 +388,12 @@ export async function ingestRateForShipment(user: AuthUser, params: IngestRatePa
       const chargeValues = extraction.result.charges.map((ch) => {
         const matched = matchChargeToCatalog(ch.rawChargeName, catalogRows, aliasRows);
         const resolvedCategory = matched?.category ?? ch.categoryHint;
-        const isDest = isDestinationCharge(ch.rawChargeName, resolvedCategory);
+        const isDest = isVolumeFixedCharge(
+          ch.rawChargeName,
+          resolvedCategory,
+          Boolean(lclContainer),
+          ch.chargeUnit
+        );
         const appliedMult = isDest && ch.multiplier && ch.multiplier > 1 ? ch.multiplier : 1;
         const amountThb = parseMoneyInput(isDest ? (ch.unitAmountThb ?? ch.amountThb) : ch.amountThb);
         const amountUsd = parseMoneyInput(isDest ? (ch.unitAmountUsd ?? ch.amountUsd) : ch.amountUsd);
@@ -418,7 +424,9 @@ export async function ingestRateForShipment(user: AuthUser, params: IngestRatePa
           vatAmount,
           chargeUnit: ch.chargeUnit ?? 'PER_SHIPMENT',
           sourcePage: ch.sourcePage ?? 1,
-          sourceTextSnippet: ch.sourceTextSnippet,
+          sourceTextSnippet: isDest
+            ? (ch.sourceTextSnippet?.replace(/\s*\(คูณ [0-9.]+\)$/, '') ?? null)
+            : ch.sourceTextSnippet,
           confidenceScore: ch.confidenceScore.toFixed(3),
           isVerified: false,
         };
@@ -448,6 +456,55 @@ export async function ingestRateForShipment(user: AuthUser, params: IngestRatePa
       extractedCharges: extraction.result.charges.length,
     };
   });
+}
+
+/**
+ * เมื่อแก้ไขใบราคาที่ผ่านการตรวจสอบ (`Verified`) แล้ว:
+ * - รีเซ็ตสถานะใบราคาเป็น `Awaiting_Verification`
+ * - หากถูกเลือกเป็นผู้ชนะในงานเปรียบเทียบ (`cost_comparisons`) หรือสร้างราคาขาย (`selling_rates`) ไว้แล้ว
+ *   ให้ Cascade สถานะ `Needs_Review` และถอดการอนุมัติเดิมออก เพื่อป้องกันการออกราคาขายด้วยต้นทุนเก่า
+ */
+export async function invalidateVerifiedRateAndCascade(
+  tx: DbTransaction,
+  rate: { id: string; shipmentId: string | null; verificationStatus: string }
+) {
+  if (rate.verificationStatus !== 'Verified') return;
+
+  const now = new Date();
+  await tx
+    .update(rateRecords)
+    .set({ verificationStatus: 'Awaiting_Verification', updatedAt: now })
+    .where(eq(rateRecords.id, rate.id));
+
+  if (!rate.shipmentId) return;
+
+  await tx
+    .update(costComparisons)
+    .set({ status: 'Needs_Review', updatedAt: now })
+    .where(
+      and(
+        eq(costComparisons.shipmentId, rate.shipmentId),
+        eq(costComparisons.isActive, true),
+        eq(costComparisons.selectedRateRecordId, rate.id)
+      )
+    );
+
+  await tx
+    .update(sellingRates)
+    .set({
+      status: 'Needs_Review',
+      approvedBy: null,
+      approvedAt: null,
+      snapshotData: null,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(sellingRates.shipmentId, rate.shipmentId),
+        eq(sellingRates.isActive, true),
+        eq(sellingRates.selectedRateRecordId, rate.id)
+      )
+    );
 }
 
 /**
@@ -550,42 +607,7 @@ export async function upsertRateChargeForUser(
 
     // Per Workflow FSM: editing a Verified rate returns it to Awaiting_Verification
     // and cascades Needs_Review to any active Supplier_Selected comparison
-    if (rate.verificationStatus === 'Verified') {
-      await tx
-        .update(rateRecords)
-        .set({ verificationStatus: 'Awaiting_Verification', updatedAt: new Date() })
-        .where(eq(rateRecords.id, rateRecordId));
-
-      if (rate.shipmentId) {
-        await tx
-          .update(costComparisons)
-          .set({ status: 'Needs_Review', updatedAt: new Date() })
-          .where(
-            and(
-              eq(costComparisons.shipmentId, rate.shipmentId),
-              eq(costComparisons.isActive, true),
-              eq(costComparisons.selectedRateRecordId, rateRecordId)
-            )
-          );
-
-        await tx
-          .update(sellingRates)
-          .set({
-            status: 'Needs_Review',
-            approvedBy: null,
-            approvedAt: null,
-            snapshotData: null,
-            updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(sellingRates.shipmentId, rate.shipmentId),
-              eq(sellingRates.isActive, true),
-              eq(sellingRates.selectedRateRecordId, rateRecordId)
-            )
-          );
-      }
-    }
+    await invalidateVerifiedRateAndCascade(tx, rate);
 
     if (input.learnAlias && input.chargeCatalogId && input.rawChargeName) {
       await tx
@@ -713,7 +735,11 @@ export async function copyRowAcrossShipmentRates(
   }
 
   const rates = await db
-    .select({ id: rateRecords.id })
+    .select({
+      id: rateRecords.id,
+      shipmentId: rateRecords.shipmentId,
+      verificationStatus: rateRecords.verificationStatus,
+    })
     .from(rateRecords)
     .where(eq(rateRecords.shipmentId, shipmentId));
 
@@ -766,6 +792,8 @@ export async function copyRowAcrossShipmentRates(
           isVerified: false,
         });
       }
+
+      await invalidateVerifiedRateAndCascade(tx, r);
     }
 
     await writeAuditLog(tx, {
@@ -816,6 +844,7 @@ export async function createCatalogSubjectForUser(
         nameTh: input.nameTh || null,
         category: input.category,
         defaultWhtPercent: Number(input.defaultWhtPercent ?? 0).toFixed(2),
+        defaultVatPercent: Number(input.defaultVatPercent ?? 0).toFixed(2),
         isSectionHeader: input.isSectionHeader,
         displayOrder: nextOrder,
         isActive: true,
@@ -883,6 +912,9 @@ export async function updateCatalogSubjectForUser(
         nameTh: input.nameTh || null,
         category: input.category,
         defaultWhtPercent: Number(input.defaultWhtPercent ?? 0).toFixed(2),
+        ...(input.defaultVatPercent !== undefined
+          ? { defaultVatPercent: input.defaultVatPercent.toFixed(2) }
+          : {}),
         isSectionHeader: input.isSectionHeader,
       })
       .where(eq(chargeCatalog.id, subjectId))

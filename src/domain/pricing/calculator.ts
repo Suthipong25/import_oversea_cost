@@ -25,7 +25,12 @@ function toDec(val: string | number | null | undefined): Decimal {
   if (val === null || val === undefined || val === '') return new Decimal(0);
   const cleaned = String(val).trim().replace(/,/g, '');
   if (!cleaned || cleaned === '-') return new Decimal(0);
-  return new Decimal(cleaned);
+  try {
+    const d = new Decimal(cleaned);
+    return d.isFinite() ? d : new Decimal(0);
+  } catch {
+    return new Decimal(0);
+  }
 }
 
 /**

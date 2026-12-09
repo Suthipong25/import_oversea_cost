@@ -1,5 +1,6 @@
 'use client';
 
+import { calcSellingFromMargin } from '@/domain/pricing/profit';
 import { useEffect, useMemo, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -203,10 +204,19 @@ export function SellingRateClient(props: SellingRateWorkspaceProps) {
     return { costWht, costVat, costThb, costUsd, costForeign, revWht, revVat, revThb, revUsd };
   }, [lines, vatPercent]);
 
+  const profitValue = Number(profitPercent.trim().replace(/[+%]/g, ''));
+  const profitInvalid = !(profitValue >= 0 && profitValue < 100);
   const gpThbNum = Number(liveCalc.grossProfit);
   const gpPctNum = Number(liveCalc.grossMarginPercent);
   const meetsMinGpThb = liveCalc.hasAnySellingPrice && gpThbNum >= 5000;
   const meetsMinGpPct = liveCalc.hasAnySellingPrice && gpPctNum >= 25;
+  const unconvertedUsdLines = useMemo(
+    () =>
+      lines.filter(
+        (l) => parseDec(l.costAmountUsd).gt(0) && parseDec(l.costAmountThb).lte(0)
+      ),
+    [lines]
+  );
 
   if (!props.sellingRate || !props.selectedAgentName) {
     return (
@@ -242,20 +252,7 @@ export function SellingRateClient(props: SellingRateWorkspaceProps) {
   }
 
   function calcSellingFromCost(costStr: string, pctStr: string): string {
-    const cleanedPct = pctStr.trim().replace(/[+%]/g, '');
-    if (!cleanedPct || cleanedPct === '-') return '';
-    try {
-      const pct = new Decimal(cleanedPct);
-      if (!pct.isFinite() || pct.lt(0)) return '';
-      const cost = parseDec(costStr);
-      if (cost.lte(0)) return '';
-      return cost
-        .times(new Decimal(1).plus(pct.dividedBy(100)))
-        .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
-        .toFixed(2);
-    } catch {
-      return '';
-    }
+    return calcSellingFromMargin(parseDec(costStr), pctStr);
   }
 
   function handleProfitPercentChange(nextRaw: string) {
@@ -267,7 +264,7 @@ export function SellingRateClient(props: SellingRateWorkspaceProps) {
     }
     try {
       const pct = new Decimal(cleaned);
-      if (!pct.isFinite() || pct.lt(0)) return;
+      if (!pct.isFinite() || pct.lt(0) || pct.gte(100)) return; // ใช้ไม่ได้: คงราคาเดิมไว้
       setLines((prev) =>
         prev.map((row) => ({
           ...row,
@@ -285,7 +282,9 @@ export function SellingRateClient(props: SellingRateWorkspaceProps) {
         if (i !== index) return row;
         const updated = { ...row, ...patch };
         if (patch.costAmountThb !== undefined && profitPercent.trim() !== '') {
-          updated.sellingAmountThb = calcSellingFromCost(patch.costAmountThb, profitPercent);
+          const next = calcSellingFromCost(patch.costAmountThb, profitPercent);
+          // Profit % ใช้ไม่ได้ (เช่น 100 ขึ้นไป) ต้องไม่ล้างราคาที่มีอยู่
+          if (next || !profitInvalid) updated.sellingAmountThb = next;
         }
         return updated;
       })
@@ -420,6 +419,32 @@ export function SellingRateClient(props: SellingRateWorkspaceProps) {
     }
   }
 
+  /** โหมดภายใน (ยังไม่มีระบบอนุมัติ): บันทึก → ยืนยันราคา → ไปขั้น ③ ในคลิกเดียว */
+  async function handleConfirmAndGo() {
+    if (!liveCalc.hasAnySellingPrice) {
+      setError('กรุณากรอกราคาขายอย่างน้อย 1 รายการก่อน');
+      return;
+    }
+    const saved = await saveLines();
+    if (!saved) return;
+
+    setActionBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/selling-rates/${sellingRateId}/confirm`, { method: 'POST' });
+      const json = (await res.json()) as { success: boolean; error?: { message?: string } };
+      if (!res.ok || !json.success) {
+        setError(json.error?.message ?? 'ยืนยันราคาไม่สำเร็จ');
+        return;
+      }
+      router.push(`/shipments/${props.shipment.id}/quotation`);
+    } catch {
+      setError('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้');
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
   async function handleApprove() {
     setActionBusy(true);
     setError(null);
@@ -545,6 +570,18 @@ export function SellingRateClient(props: SellingRateWorkspaceProps) {
               </span>
               <span>Quotation PDF →</span>
             </Link>
+          ) : !props.requireAuthMode ? (
+            <button
+              type="button"
+              disabled={saving || actionBusy}
+              onClick={handleConfirmAndGo}
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-default)] text-[var(--text-primary)] font-medium hover:bg-[var(--surface-muted)] disabled:opacity-50 ui-interactive"
+            >
+              <span className="w-5 h-5 rounded-full bg-[var(--surface-muted)] flex items-center justify-center text-[11px] font-bold">
+                3
+              </span>
+              <span>Quotation PDF (กดเพื่อยืนยันราคาแล้วไปต่อ)</span>
+            </button>
           ) : (
             <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-muted)] font-medium">
               <span className="w-5 h-5 rounded-full bg-[var(--surface-muted)] flex items-center justify-center text-[11px] font-bold">
@@ -567,6 +604,20 @@ export function SellingRateClient(props: SellingRateWorkspaceProps) {
         {currentStatus === 'Needs_Review' && (
           <div className="p-4 rounded-2xl bg-[var(--status-danger-bg)] border border-[var(--status-danger-border)] text-xs text-[var(--status-danger-fg)]">
             <strong>ต้นทุนฝั่ง Agent ถูกแก้ไขหลังจากขออนุมัติ:</strong> กรุณาตรวจตัวเลขใหม่แล้วกดบันทึกและส่งขออนุมัติอีกครั้ง
+          </div>
+        )}
+
+        {unconvertedUsdLines.length > 0 && (
+          <div
+            role="alert"
+            className="p-4 rounded-2xl bg-[var(--status-warn-bg)] border border-[var(--status-warn-border)] text-xs text-[var(--status-warn-fg)] flex items-start gap-2.5"
+          >
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>
+              <strong>มีรายการต้นทุนสกุล USD ที่ยังไม่ได้แปลงเป็น THB ({unconvertedUsdLines.length} รายการ):</strong>{' '}
+              {unconvertedUsdLines.map((l) => l.description).join(', ')} — กรุณากลับไปกด{' '}
+              <strong>Apply FX</strong> ในขั้น ① หรือกรอกต้นทุน THB ในตารางด้านล่างก่อนขอ/ยืนยันอนุมัติ
+            </span>
           </div>
         )}
 
@@ -777,7 +828,7 @@ export function SellingRateClient(props: SellingRateWorkspaceProps) {
                   htmlFor="profit-percent-input"
                   className="text-xs font-semibold text-[var(--text-primary)] select-none"
                 >
-                  Profit
+                  Profit (margin)
                 </label>
                 <div className="inline-flex items-center rounded-lg border border-[var(--border-default)] bg-[var(--surface-card)] focus-within:ring-2 focus-within:ring-[var(--accent)] focus-within:border-[var(--accent)]">
                   <input
@@ -794,6 +845,11 @@ export function SellingRateClient(props: SellingRateWorkspaceProps) {
                     %
                   </span>
                 </div>
+                {profitInvalid && (
+                  <span role="alert" className="text-xs font-medium text-[var(--status-danger-fg)]">
+                    Margin ต้องเป็น 0 ขึ้นไปและน้อยกว่า 100% — ราคาขายไม่ถูกเปลี่ยน
+                  </span>
+                )}
               </div>
               <button
                 type="button"
@@ -1252,7 +1308,7 @@ export function SellingRateClient(props: SellingRateWorkspaceProps) {
       <footer className="card-elevated rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 print:hidden">
         <div className="text-xs text-[var(--text-muted)]">
           {!props.requireAuthMode &&
-            'Internal Mode: กดบันทึก → ส่งขออนุมัติ → อนุมัติ แล้วไปออกใบ ③ Quotation PDF ได้ทันที'}
+            'Internal Mode: ยังไม่มีระบบอนุมัติ — กด "ยืนยันราคา & ไปขั้น ③" เพื่อบันทึกและออกใบ Quotation PDF ได้ทันที'}
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -1266,9 +1322,32 @@ export function SellingRateClient(props: SellingRateWorkspaceProps) {
             <span>{saving ? 'กำลังบันทึก...' : 'บันทึกร่าง'}</span>
           </button>
 
-          {(currentStatus === 'Draft' ||
-            currentStatus === 'Returned' ||
-            currentStatus === 'Needs_Review') && (
+          {!props.requireAuthMode && currentStatus !== 'Approved' && (
+            <button
+              type="button"
+              disabled={saving || actionBusy || !liveCalc.hasAnySellingPrice}
+              onClick={handleConfirmAndGo}
+              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] text-xs font-semibold disabled:opacity-40 ui-interactive"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{actionBusy ? 'กำลังยืนยัน...' : 'ยืนยันราคา & ไปขั้น ③'}</span>
+            </button>
+          )}
+
+          {!props.requireAuthMode && currentStatus === 'Approved' && (
+            <Link
+              href={`/shipments/${props.shipment.id}/quotation`}
+              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] text-xs font-semibold ui-interactive"
+            >
+              <span>ไปขั้น ③ Quotation PDF</span>
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </Link>
+          )}
+
+          {props.requireAuthMode &&
+            (currentStatus === 'Draft' ||
+              currentStatus === 'Returned' ||
+              currentStatus === 'Needs_Review') && (
             <button
               type="button"
               disabled={saving || actionBusy || !liveCalc.hasAnySellingPrice}
@@ -1278,9 +1357,9 @@ export function SellingRateClient(props: SellingRateWorkspaceProps) {
               <Send className="w-3.5 h-3.5" aria-hidden="true" />
               <span>ส่งขออนุมัติ (Submit Approve Request)</span>
             </button>
-          )}
+            )}
 
-          {currentStatus === 'Pending_Approval' && (
+          {props.requireAuthMode && currentStatus === 'Pending_Approval' && (
             <>
               <button
                 type="button"
@@ -1314,10 +1393,10 @@ export function SellingRateClient(props: SellingRateWorkspaceProps) {
           onClick={(e) => {
             if (e.target === e.currentTarget) setReturnOpen(false);
           }}
-          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-center justify-center p-4 print:hidden"
+          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-center justify-center p-4 print:hidden modal-backdrop"
         >
           <div
-            className="bg-[var(--surface-card)] border border-[var(--border-subtle)] rounded-[20px] p-6 w-full max-w-md space-y-5"
+            className="bg-[var(--surface-card)] border border-[var(--border-subtle)] rounded-[20px] p-6 w-full max-w-md space-y-5 modal-panel"
             style={{ boxShadow: 'var(--shadow-modal)' }}
           >
             <div className="flex items-start justify-between">

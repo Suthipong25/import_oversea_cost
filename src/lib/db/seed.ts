@@ -70,7 +70,10 @@ async function runSeed() {
     process.exit(1);
   }
 
-  const defaultPassword = process.env.SEED_DEFAULT_PASSWORD ?? 'Perkin2026!';
+  const defaultPassword = process.env.SEED_DEFAULT_PASSWORD;
+  if (!defaultPassword) {
+    throw new Error('SEED_DEFAULT_PASSWORD is not set. Set it before running db:seed.');
+  }
   const pool = new Pool({ connectionString: databaseUrl });
   const db = drizzle(pool, { schema });
 
@@ -172,8 +175,8 @@ async function runSeed() {
     }
 
     console.log('\nSeed completed successfully!');
-    console.log(`Test login: sales@perkin.co.th / ${defaultPassword}`);
-    console.log(`Admin login: admin@perkin.co.th / ${defaultPassword}`);
+    console.log('Test login: sales@perkin.co.th (password from SEED_DEFAULT_PASSWORD)');
+    console.log('Admin login: admin@perkin.co.th (password from SEED_DEFAULT_PASSWORD)');
   } finally {
     await pool.end();
   }

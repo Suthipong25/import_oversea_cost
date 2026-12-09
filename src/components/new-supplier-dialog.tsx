@@ -78,9 +78,9 @@ export function NewSupplierDialog() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="new-agent-title"
-          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 modal-backdrop"
         >
-          <div className="w-full max-w-md bg-[var(--color-surface)] border border-[var(--color-border)] rounded-2xl p-6 shadow-xl space-y-4">
+          <div className="w-full max-w-md bg-[var(--color-surface)] border border-[var(--color-border)] rounded-2xl p-6 shadow-xl space-y-4 modal-panel">
             <h2 id="new-agent-title" className="text-base font-bold">
               เพิ่ม Agent / Supplier ใหม่
             </h2>
